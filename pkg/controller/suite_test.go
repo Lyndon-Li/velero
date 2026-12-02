@@ -149,9 +149,9 @@ func (f *fakeSingleObjectBackupStoreGetter) Get(*velerov1api.BackupStorageLocati
 	return f.store, nil
 }
 
-// NewFakeSingleObjectBackupStoreGetter returns an ObjectBackupStoreGetter
+// NewFakeSingleObjectBackupStoreGetter returns a BackupStoreGetter
 // that will return only the given BackupStore.
-func NewFakeSingleObjectBackupStoreGetter(store persistence.BackupStore) persistence.ObjectBackupStoreGetter {
+func NewFakeSingleObjectBackupStoreGetter(store persistence.BackupStore) persistence.BackupStoreGetter {
 	return &fakeSingleObjectBackupStoreGetter{store: store}
 }
 
@@ -163,8 +163,8 @@ func (f *fakeObjectBackupStoreGetter) Get(loc *velerov1api.BackupStorageLocation
 	return f.stores[loc.Name], nil
 }
 
-// NewFakeObjectBackupStoreGetter returns an ObjectBackupStoreGetter that will
+// NewFakeObjectBackupStoreGetter returns a BackupStoreGetter that will
 // return the BackupStore for a given BackupStorageLocation name.
-func NewFakeObjectBackupStoreGetter(stores map[string]*persistencemocks.BackupStore) persistence.ObjectBackupStoreGetter {
+func NewFakeObjectBackupStoreGetter(stores map[string]*persistencemocks.BackupStore) persistence.BackupStoreGetter {
 	return &fakeObjectBackupStoreGetter{stores: stores}
 }

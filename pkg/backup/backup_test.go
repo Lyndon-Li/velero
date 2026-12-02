@@ -6146,9 +6146,9 @@ func (f *fakeSingleObjectBackupStoreGetter) Get(*velerov1.BackupStorageLocation,
 	return f.store, nil
 }
 
-// NewFakeSingleObjectBackupStoreGetter returns an ObjectBackupStoreGetter
+// NewFakeSingleObjectBackupStoreGetter returns a BackupStoreGetter
 // that will return only the given BackupStore.
-func NewFakeSingleObjectBackupStoreGetter(store persistence.BackupStore) persistence.ObjectBackupStoreGetter {
+func NewFakeSingleObjectBackupStoreGetter(store persistence.BackupStore) persistence.BackupStoreGetter {
 	return &fakeSingleObjectBackupStoreGetter{store: store}
 }
 func TestResolveResourceFilter(t *testing.T) {

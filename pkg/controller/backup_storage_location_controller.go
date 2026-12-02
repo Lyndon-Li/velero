@@ -153,7 +153,7 @@ type backupStorageLocationReconciler struct {
 	// use variables to refer to these functions so they can be
 	// replaced with fakes for testing.
 	newPluginManager  func(logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter persistence.ObjectBackupStoreGetter
+	backupStoreGetter persistence.BackupStoreGetter
 	metrics           *metrics.ServerMetrics
 	log               logrus.FieldLogger
 }
@@ -164,7 +164,7 @@ func NewBackupStorageLocationReconciler(
 	client client.Client,
 	defaultBackupLocationInfo storage.DefaultBackupLocationInfo,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	metrics *metrics.ServerMetrics,
 	log logrus.FieldLogger) *backupStorageLocationReconciler {
 	return &backupStorageLocationReconciler{

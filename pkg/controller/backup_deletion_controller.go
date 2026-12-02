@@ -73,7 +73,7 @@ type backupDeletionReconciler struct {
 	clock             clock.Clock
 	discoveryHelper   discovery.Helper
 	newPluginManager  func(logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter persistence.ObjectBackupStoreGetter
+	backupStoreGetter persistence.BackupStoreGetter
 	credentialStore   credentials.FileStore
 	repoEnsurer       *repository.Ensurer
 }
@@ -87,7 +87,7 @@ func NewBackupDeletionReconciler(
 	metrics *metrics.ServerMetrics,
 	helper discovery.Helper,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	credentialStore credentials.FileStore,
 	repoEnsurer *repository.Ensurer,
 ) *backupDeletionReconciler {

@@ -60,7 +60,7 @@ type restoreFinalizerReconciler struct {
 	namespace         string
 	logger            logrus.FieldLogger
 	newPluginManager  func(logger logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter persistence.ObjectBackupStoreGetter
+	backupStoreGetter persistence.BackupStoreGetter
 	metrics           *metrics.ServerMetrics
 	clock             clock.WithTickerAndDelayedExecution
 	crClient          client.Client
@@ -73,7 +73,7 @@ func NewRestoreFinalizerReconciler(
 	namespace string,
 	client client.Client,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	metrics *metrics.ServerMetrics,
 	crClient client.Client,
 	multiHookTracker *hook.MultiHookTracker,

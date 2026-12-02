@@ -52,7 +52,7 @@ type restoreOperationsReconciler struct {
 	frequency         time.Duration
 	itemOperationsMap *itemoperationmap.RestoreItemOperationsMap
 	newPluginManager  func(logger logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter persistence.ObjectBackupStoreGetter
+	backupStoreGetter persistence.BackupStoreGetter
 	metrics           *metrics.ServerMetrics
 }
 
@@ -62,7 +62,7 @@ func NewRestoreOperationsReconciler(
 	client client.Client,
 	frequency time.Duration,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	metrics *metrics.ServerMetrics,
 	itemOperationsMap *itemoperationmap.RestoreItemOperationsMap,
 ) *restoreOperationsReconciler {

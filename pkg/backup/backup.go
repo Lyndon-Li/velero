@@ -125,7 +125,7 @@ type kubernetesBackupper struct {
 	clientPageSize            int
 	uploaderType              string
 	pluginManager             func(logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter         persistence.ObjectBackupStoreGetter
+	backupStoreGetter         persistence.BackupStoreGetter
 }
 
 func (i *itemKey) String() string {
@@ -154,7 +154,7 @@ func NewKubernetesBackupper(
 	clientPageSize int,
 	uploaderType string,
 	pluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 ) (Backupper, error) {
 	return &kubernetesBackupper{
 		kbClient:                  kbClient,

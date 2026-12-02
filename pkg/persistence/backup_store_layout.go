@@ -22,14 +22,14 @@ import (
 	"strings"
 )
 
-// ObjectStoreLayout defines how Velero's persisted files map to
-// keys in an object storage bucket.
-type ObjectStoreLayout struct {
+// BackupStoreLayout defines how Velero's persisted files map to
+// keys in an backup storage.
+type BackupStoreLayout struct {
 	rootPrefix string
 	subdirs    map[string]string
 }
 
-func NewObjectStoreLayout(prefix string) *ObjectStoreLayout {
+func NewBackupStoreLayout(prefix string) *BackupStoreLayout {
 	if prefix != "" && !strings.HasSuffix(prefix, "/") {
 		prefix = prefix + "/"
 	}
@@ -37,102 +37,94 @@ func NewObjectStoreLayout(prefix string) *ObjectStoreLayout {
 	subdirs := map[string]string{
 		"backups":  path.Join(prefix, "backups") + "/",
 		"restores": path.Join(prefix, "restores") + "/",
-		"restic":   path.Join(prefix, "restic") + "/",
 		"metadata": path.Join(prefix, "metadata") + "/",
 		"plugins":  path.Join(prefix, "plugins") + "/",
 		"kopia":    path.Join(prefix, "kopia") + "/",
 	}
 
-	return &ObjectStoreLayout{
+	return &BackupStoreLayout{
 		rootPrefix: prefix,
 		subdirs:    subdirs,
 	}
 }
 
-// GetResticDir returns the full prefix representing the restic
-// directory within an object storage bucket containing a backup
-// store.
-func (l *ObjectStoreLayout) GetResticDir() string {
-	return l.subdirs["restic"]
-}
-
-func (l *ObjectStoreLayout) isValidSubdir(name string) bool {
+func (l *BackupStoreLayout) isValidSubdir(name string) bool {
 	_, ok := l.subdirs[name]
 	return ok
 }
 
-func (l *ObjectStoreLayout) getBackupDir(backup string) string {
+func (l *BackupStoreLayout) getBackupDir(backup string) string {
 	return path.Join(l.subdirs["backups"], backup) + "/"
 }
 
-func (l *ObjectStoreLayout) getRestoreDir(restore string) string {
+func (l *BackupStoreLayout) getRestoreDir(restore string) string {
 	return path.Join(l.subdirs["restores"], restore) + "/"
 }
 
-func (l *ObjectStoreLayout) getBackupMetadataKey(backup string) string {
+func (l *BackupStoreLayout) getBackupMetadataKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, "velero-backup.json")
 }
 
-func (l *ObjectStoreLayout) getBackupContentsKey(backup string) string {
+func (l *BackupStoreLayout) getBackupContentsKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s.tar.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getBackupLogKey(backup string) string {
+func (l *BackupStoreLayout) getBackupLogKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-logs.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getPodVolumeBackupsKey(backup string) string {
+func (l *BackupStoreLayout) getPodVolumeBackupsKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-podvolumebackups.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getBackupVolumeSnapshotsKey(backup string) string {
+func (l *BackupStoreLayout) getBackupVolumeSnapshotsKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumesnapshots.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getBackupItemOperationsKey(backup string) string {
+func (l *BackupStoreLayout) getBackupItemOperationsKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-itemoperations.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getBackupResourceListKey(backup string) string {
+func (l *BackupStoreLayout) getBackupResourceListKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-resource-list.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getRestoreLogKey(restore string) string {
+func (l *BackupStoreLayout) getRestoreLogKey(restore string) string {
 	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-logs.gz", restore))
 }
 
-func (l *ObjectStoreLayout) getRestoreResultsKey(restore string) string {
+func (l *BackupStoreLayout) getRestoreResultsKey(restore string) string {
 	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-results.gz", restore))
 }
 
-func (l *ObjectStoreLayout) getRestoreResourceListKey(restore string) string {
+func (l *BackupStoreLayout) getRestoreResourceListKey(restore string) string {
 	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-resource-list.json.gz", restore))
 }
 
-func (l *ObjectStoreLayout) getRestoreItemOperationsKey(restore string) string {
+func (l *BackupStoreLayout) getRestoreItemOperationsKey(restore string) string {
 	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-itemoperations.json.gz", restore))
 }
 
-func (l *ObjectStoreLayout) getCSIVolumeSnapshotKey(backup string) string {
+func (l *BackupStoreLayout) getCSIVolumeSnapshotKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshots.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getCSIVolumeSnapshotContentsKey(backup string) string {
+func (l *BackupStoreLayout) getCSIVolumeSnapshotContentsKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotcontents.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getCSIVolumeSnapshotClassesKey(backup string) string {
+func (l *BackupStoreLayout) getCSIVolumeSnapshotClassesKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotclasses.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getBackupResultsKey(backup string) string {
+func (l *BackupStoreLayout) getBackupResultsKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-results.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getBackupVolumeInfoKey(backup string) string {
+func (l *BackupStoreLayout) getBackupVolumeInfoKey(backup string) string {
 	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumeinfo.json.gz", backup))
 }
 
-func (l *ObjectStoreLayout) getRestoreVolumeInfoKey(restore string) string {
+func (l *BackupStoreLayout) getRestoreVolumeInfoKey(restore string) string {
 	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("%s-volumeinfo.json.gz", restore))
 }

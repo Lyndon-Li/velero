@@ -103,7 +103,7 @@ type backupReconciler struct {
 	defaultItemOperationTimeout        time.Duration
 	defaultSnapshotLocations           map[string]string
 	metrics                            *metrics.ServerMetrics
-	backupStoreGetter                  persistence.ObjectBackupStoreGetter
+	backupStoreGetter                  persistence.BackupStoreGetter
 	formatFlag                         logging.Format
 	credentialFileStore                credentials.FileStore
 	maxConcurrentK8SConnections        int
@@ -133,7 +133,7 @@ func NewBackupReconciler(
 	defaultItemOperationTimeout time.Duration,
 	defaultSnapshotLocations map[string]string,
 	metrics *metrics.ServerMetrics,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	formatFlag logging.Format,
 	credentialStore credentials.FileStore,
 	maxConcurrentK8SConnections int,

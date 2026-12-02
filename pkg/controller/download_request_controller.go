@@ -49,7 +49,7 @@ type downloadRequestReconciler struct {
 	// use variables to refer to these functions so they can be
 	// replaced with fakes for testing.
 	newPluginManager  func(logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter persistence.ObjectBackupStoreGetter
+	backupStoreGetter persistence.BackupStoreGetter
 
 	// used to force update of async backup item operations before processing download request
 	backupItemOperationsMap *itemoperationmap.BackupItemOperationsMap
@@ -64,7 +64,7 @@ func NewDownloadRequestReconciler(
 	client kbclient.Client,
 	clock clocks.Clock,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	log logrus.FieldLogger,
 	backupItemOperationsMap *itemoperationmap.BackupItemOperationsMap,
 	restoreItemOperationsMap *itemoperationmap.RestoreItemOperationsMap,

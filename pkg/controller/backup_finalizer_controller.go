@@ -67,7 +67,7 @@ type backupFinalizerReconciler struct {
 	newPluginManager  func(logrus.FieldLogger) clientmgmt.Manager
 	backupTracker     BackupTracker
 	metrics           *metrics.ServerMetrics
-	backupStoreGetter persistence.ObjectBackupStoreGetter
+	backupStoreGetter persistence.BackupStoreGetter
 	log               logrus.FieldLogger
 	resourceTimeout   time.Duration
 }
@@ -80,7 +80,7 @@ func NewBackupFinalizerReconciler(
 	backupper pkgbackup.Backupper,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
 	backupTracker BackupTracker,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	log logrus.FieldLogger,
 	metrics *metrics.ServerMetrics,
 	resourceTimeout time.Duration,

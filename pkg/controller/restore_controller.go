@@ -113,7 +113,7 @@ type restoreReconciler struct {
 	disableInformerCache        bool
 
 	newPluginManager                 func(logger logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter                persistence.ObjectBackupStoreGetter
+	backupStoreGetter                persistence.BackupStoreGetter
 	globalCrClient                   client.Client
 	resourceTimeout                  time.Duration
 	defaultResourceModifierConfigMap string
@@ -132,7 +132,7 @@ func NewRestoreReconciler(
 	logger logrus.FieldLogger,
 	restoreLogLevel logrus.Level,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	metrics *metrics.ServerMetrics,
 	logFormat logging.Format,
 	defaultCSISnapshotTimeout time.Duration,

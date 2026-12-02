@@ -55,7 +55,7 @@ type backupSyncReconciler struct {
 	namespace               string
 	defaultBackupSyncPeriod time.Duration
 	newPluginManager        func(logrus.FieldLogger) clientmgmt.Manager
-	backupStoreGetter       persistence.ObjectBackupStoreGetter
+	backupStoreGetter       persistence.BackupStoreGetter
 	logger                  logrus.FieldLogger
 }
 
@@ -65,7 +65,7 @@ func NewBackupSyncReconciler(
 	namespace string,
 	defaultBackupSyncPeriod time.Duration,
 	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
-	backupStoreGetter persistence.ObjectBackupStoreGetter,
+	backupStoreGetter persistence.BackupStoreGetter,
 	logger logrus.FieldLogger) *backupSyncReconciler {
 	return &backupSyncReconciler{
 		client:                  client,

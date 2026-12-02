@@ -99,10 +99,10 @@ type BackupStore interface {
 const DownloadURLTTL = 10 * time.Minute
 const maxDecompressedSize = 1024 * 1024 * 1024 // 1 GB
 
-type objectBackupStore struct {
+type backupStore struct {
 	objectStore velero.ObjectStore
 	bucket      string
-	layout      *ObjectStoreLayout
+	layout      *BackupStoreLayout
 	logger      logrus.FieldLogger
 }
 
@@ -112,32 +112,32 @@ type ObjectStoreGetter interface {
 	GetObjectStore(provider string) (velero.ObjectStore, error)
 }
 
-// ObjectBackupStoreGetter is a type that can get a velero.BackupStore for a
+// BackupStoreGetter is a type that can get a velero.BackupStore for a
 // given BackupStorageLocation and ObjectStore.
-type ObjectBackupStoreGetter interface {
+type BackupStoreGetter interface {
 	Get(location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error)
 }
 
-type objectBackupStoreGetter struct {
+type backupStoreGetter struct {
 	credentialStore credentials.FileStore
 	secretStore     credentials.SecretStore
 }
 
-// NewObjectBackupStoreGetter returns a ObjectBackupStoreGetter that can get a velero.BackupStore.
-func NewObjectBackupStoreGetter(credentialStore credentials.FileStore) ObjectBackupStoreGetter {
-	return &objectBackupStoreGetter{credentialStore: credentialStore}
+// NewBackupStoreGetter returns a BackupStoreGetter that can get a velero.BackupStore.
+func NewBackupStoreGetter(credentialStore credentials.FileStore) BackupStoreGetter {
+	return &backupStoreGetter{credentialStore: credentialStore}
 }
 
-// NewObjectBackupStoreGetterWithSecretStore returns an ObjectBackupStoreGetter with SecretStore
+// NewBackupStoreGetterWithSecretStore returns a BackupStoreGetter with SecretStore
 // support for resolving caCertRef from Kubernetes Secrets.
-func NewObjectBackupStoreGetterWithSecretStore(credentialStore credentials.FileStore, secretStore credentials.SecretStore) ObjectBackupStoreGetter {
-	return &objectBackupStoreGetter{
+func NewBackupStoreGetterWithSecretStore(credentialStore credentials.FileStore, secretStore credentials.SecretStore) BackupStoreGetter {
+	return &backupStoreGetter{
 		credentialStore: credentialStore,
 		secretStore:     secretStore,
 	}
 }
 
-func (b *objectBackupStoreGetter) Get(location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error) {
+func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error) {
 	if location.Spec.ObjectStorage == nil {
 		return nil, errors.New("backup storage location does not use object storage")
 	}
@@ -216,15 +216,15 @@ func (b *objectBackupStoreGetter) Get(location *velerov1api.BackupStorageLocatio
 		"prefix": prefix,
 	}))
 
-	return &objectBackupStore{
+	return &backupStore{
 		objectStore: objectStore,
 		bucket:      bucket,
-		layout:      NewObjectStoreLayout(prefix),
+		layout:      NewBackupStoreLayout(prefix),
 		logger:      log,
 	}, nil
 }
 
-func (s *objectBackupStore) IsValid() error {
+func (s *backupStore) IsValid() error {
 	dirs, err := s.objectStore.ListCommonPrefixes(s.bucket, s.layout.rootPrefix, "/")
 	if err != nil {
 		return errors.WithStack(err)
@@ -249,7 +249,7 @@ func (s *objectBackupStore) IsValid() error {
 	return nil
 }
 
-func (s *objectBackupStore) ListBackups() ([]string, error) {
+func (s *backupStore) ListBackups() ([]string, error) {
 	prefixes, err := s.objectStore.ListCommonPrefixes(s.bucket, s.layout.subdirs["backups"], "/")
 	if err != nil {
 		return nil, err
@@ -273,7 +273,7 @@ func (s *objectBackupStore) ListBackups() ([]string, error) {
 	return output, nil
 }
 
-func (s *objectBackupStore) PutBackup(info BackupInfo) error {
+func (s *backupStore) PutBackup(info BackupInfo) error {
 	if err := seekAndPutObject(s.objectStore, s.bucket, s.layout.getBackupLogKey(info.Name), info.Log); err != nil {
 		// Uploading the log file is best-effort; if it fails, we log the error but it doesn't impact the
 		// backup's status.
@@ -318,7 +318,7 @@ func (s *objectBackupStore) PutBackup(info BackupInfo) error {
 	return nil
 }
 
-func (s *objectBackupStore) GetBackupMetadata(name string) (*velerov1api.Backup, error) {
+func (s *backupStore) GetBackupMetadata(name string) (*velerov1api.Backup, error) {
 	metadataKey := s.layout.getBackupMetadataKey(name)
 
 	res, err := s.objectStore.GetObject(s.bucket, metadataKey)
@@ -349,11 +349,11 @@ func (s *objectBackupStore) GetBackupMetadata(name string) (*velerov1api.Backup,
 	return backupObj, nil
 }
 
-func (s *objectBackupStore) PutBackupMetadata(backup string, backupMetadata io.Reader) error {
+func (s *backupStore) PutBackupMetadata(backup string, backupMetadata io.Reader) error {
 	return seekAndPutObject(s.objectStore, s.bucket, s.layout.getBackupMetadataKey(backup), backupMetadata)
 }
 
-func (s *objectBackupStore) GetBackupVolumeSnapshots(name string) ([]*volume.Snapshot, error) {
+func (s *backupStore) GetBackupVolumeSnapshots(name string) ([]*volume.Snapshot, error) {
 	// if the volumesnapshots file doesn't exist, we don't want to return an error, since
 	// a legacy backup or a backup with no snapshots would not have this file, so check for
 	// its existence before attempting to get its contents.
@@ -374,7 +374,7 @@ func (s *objectBackupStore) GetBackupVolumeSnapshots(name string) ([]*volume.Sna
 	return volumeSnapshots, nil
 }
 
-func (s *objectBackupStore) GetBackupItemOperations(name string) ([]*itemoperation.BackupOperation, error) {
+func (s *backupStore) GetBackupItemOperations(name string) ([]*itemoperation.BackupOperation, error) {
 	// if the itemoperations file doesn't exist, we don't want to return an error, since
 	// a legacy backup or a backup with no async operations would not have this file, so check for
 	// its existence before attempting to get its contents.
@@ -395,7 +395,7 @@ func (s *objectBackupStore) GetBackupItemOperations(name string) ([]*itemoperati
 	return backupItemOperations, nil
 }
 
-func (s *objectBackupStore) GetRestoreItemOperations(name string) ([]*itemoperation.RestoreOperation, error) {
+func (s *backupStore) GetRestoreItemOperations(name string) ([]*itemoperation.RestoreOperation, error) {
 	// if the itemoperations file doesn't exist, we don't want to return an error, since
 	// a legacy restore or a restore with no async operations would not have this file, so check for
 	// its existence before attempting to get its contents.
@@ -460,7 +460,7 @@ func decodeObjectList[T any](reader io.Reader, into *[]*T) error {
 	return nil
 }
 
-func (s *objectBackupStore) GetCSIVolumeSnapshotClasses(name string) ([]*snapshotv1api.VolumeSnapshotClass, error) {
+func (s *backupStore) GetCSIVolumeSnapshotClasses(name string) ([]*snapshotv1api.VolumeSnapshotClass, error) {
 	res, err := tryGet(s.objectStore, s.bucket, s.layout.getCSIVolumeSnapshotClassesKey(name))
 	if err != nil {
 		return nil, err
@@ -478,7 +478,7 @@ func (s *objectBackupStore) GetCSIVolumeSnapshotClasses(name string) ([]*snapsho
 	return csiVSClasses, nil
 }
 
-func (s *objectBackupStore) GetCSIVolumeSnapshots(name string) ([]*snapshotv1api.VolumeSnapshot, error) {
+func (s *backupStore) GetCSIVolumeSnapshots(name string) ([]*snapshotv1api.VolumeSnapshot, error) {
 	res, err := tryGet(s.objectStore, s.bucket, s.layout.getCSIVolumeSnapshotKey(name))
 	if err != nil {
 		return nil, err
@@ -496,7 +496,7 @@ func (s *objectBackupStore) GetCSIVolumeSnapshots(name string) ([]*snapshotv1api
 	return csiSnaps, nil
 }
 
-func (s *objectBackupStore) GetCSIVolumeSnapshotContents(name string) ([]*snapshotv1api.VolumeSnapshotContent, error) {
+func (s *backupStore) GetCSIVolumeSnapshotContents(name string) ([]*snapshotv1api.VolumeSnapshotContent, error) {
 	res, err := tryGet(s.objectStore, s.bucket, s.layout.getCSIVolumeSnapshotContentsKey(name))
 	if err != nil {
 		return nil, err
@@ -514,7 +514,7 @@ func (s *objectBackupStore) GetCSIVolumeSnapshotContents(name string) ([]*snapsh
 	return snapConts, nil
 }
 
-func (s *objectBackupStore) GetPodVolumeBackups(name string) ([]*velerov1api.PodVolumeBackup, error) {
+func (s *backupStore) GetPodVolumeBackups(name string) ([]*velerov1api.PodVolumeBackup, error) {
 	// if the podvolumebackups file doesn't exist, we don't want to return an error, since
 	// a legacy backup or a backup with no pod volume backups would not have this file, so
 	// check for its existence before attempting to get its contents.
@@ -535,7 +535,7 @@ func (s *objectBackupStore) GetPodVolumeBackups(name string) ([]*velerov1api.Pod
 	return podVolumeBackups, nil
 }
 
-func (s *objectBackupStore) GetBackupVolumeInfos(name string) ([]*volume.BackupVolumeInfo, error) {
+func (s *backupStore) GetBackupVolumeInfos(name string) ([]*volume.BackupVolumeInfo, error) {
 	volumeInfos := make([]*volume.BackupVolumeInfo, 0)
 
 	res, err := tryGet(s.objectStore, s.bucket, s.layout.getBackupVolumeInfoKey(name))
@@ -554,11 +554,11 @@ func (s *objectBackupStore) GetBackupVolumeInfos(name string) ([]*volume.BackupV
 	return volumeInfos, nil
 }
 
-func (s *objectBackupStore) PutBackupVolumeInfos(name string, volumeInfo io.Reader) error {
+func (s *backupStore) PutBackupVolumeInfos(name string, volumeInfo io.Reader) error {
 	return s.objectStore.PutObject(s.bucket, s.layout.getBackupVolumeInfoKey(name), volumeInfo)
 }
 
-func (s *objectBackupStore) GetRestoreResults(name string) (map[string]results.Result, error) {
+func (s *backupStore) GetRestoreResults(name string) (map[string]results.Result, error) {
 	results := make(map[string]results.Result)
 
 	res, err := tryGet(s.objectStore, s.bucket, s.layout.getRestoreResultsKey(name))
@@ -577,15 +577,15 @@ func (s *objectBackupStore) GetRestoreResults(name string) (map[string]results.R
 	return results, nil
 }
 
-func (s *objectBackupStore) GetBackupContents(name string) (io.ReadCloser, error) {
+func (s *backupStore) GetBackupContents(name string) (io.ReadCloser, error) {
 	return s.objectStore.GetObject(s.bucket, s.layout.getBackupContentsKey(name))
 }
 
-func (s *objectBackupStore) BackupExists(bucket, backupName string) (bool, error) {
+func (s *backupStore) BackupExists(bucket, backupName string) (bool, error) {
 	return s.objectStore.ObjectExists(bucket, s.layout.getBackupMetadataKey(backupName))
 }
 
-func (s *objectBackupStore) DeleteBackup(name string) error {
+func (s *backupStore) DeleteBackup(name string) error {
 	objects, err := s.objectStore.ListObjects(s.bucket, s.layout.getBackupDir(name))
 	if err != nil {
 		return err
@@ -604,7 +604,7 @@ func (s *objectBackupStore) DeleteBackup(name string) error {
 	return errors.WithStack(kerrors.NewAggregate(errs))
 }
 
-func (s *objectBackupStore) DeleteRestore(name string) error {
+func (s *backupStore) DeleteRestore(name string) error {
 	objects, err := s.objectStore.ListObjects(s.bucket, s.layout.getRestoreDir(name))
 	if err != nil {
 		return err
@@ -623,27 +623,27 @@ func (s *objectBackupStore) DeleteRestore(name string) error {
 	return errors.WithStack(kerrors.NewAggregate(errs))
 }
 
-func (s *objectBackupStore) PutRestoreLog(backup string, restore string, log io.Reader) error {
+func (s *backupStore) PutRestoreLog(backup string, restore string, log io.Reader) error {
 	return s.objectStore.PutObject(s.bucket, s.layout.getRestoreLogKey(restore), log)
 }
 
-func (s *objectBackupStore) PutRestoreResults(backup string, restore string, results io.Reader) error {
+func (s *backupStore) PutRestoreResults(backup string, restore string, results io.Reader) error {
 	return s.objectStore.PutObject(s.bucket, s.layout.getRestoreResultsKey(restore), results)
 }
 
-func (s *objectBackupStore) PutRestoredResourceList(restore string, list io.Reader) error {
+func (s *backupStore) PutRestoredResourceList(restore string, list io.Reader) error {
 	return s.objectStore.PutObject(s.bucket, s.layout.getRestoreResourceListKey(restore), list)
 }
 
-func (s *objectBackupStore) PutRestoreItemOperations(restore string, restoreItemOperations io.Reader) error {
+func (s *backupStore) PutRestoreItemOperations(restore string, restoreItemOperations io.Reader) error {
 	return seekAndPutObject(s.objectStore, s.bucket, s.layout.getRestoreItemOperationsKey(restore), restoreItemOperations)
 }
 
-func (s *objectBackupStore) PutRestoreVolumeInfo(restore string, volumeInfo io.Reader) error {
+func (s *backupStore) PutRestoreVolumeInfo(restore string, volumeInfo io.Reader) error {
 	return seekAndPutObject(s.objectStore, s.bucket, s.layout.getRestoreVolumeInfoKey(restore), volumeInfo)
 }
 
-func (s *objectBackupStore) GetRestoreVolumeInfos(name string) ([]*volume.RestoreVolumeInfo, error) {
+func (s *backupStore) GetRestoreVolumeInfos(name string) ([]*volume.RestoreVolumeInfo, error) {
 	volumeInfos := make([]*volume.RestoreVolumeInfo, 0)
 
 	res, err := tryGet(s.objectStore, s.bucket, s.layout.getRestoreVolumeInfoKey(name))
@@ -661,15 +661,15 @@ func (s *objectBackupStore) GetRestoreVolumeInfos(name string) ([]*volume.Restor
 
 	return volumeInfos, nil
 }
-func (s *objectBackupStore) PutBackupItemOperations(backup string, backupItemOperations io.Reader) error {
+func (s *backupStore) PutBackupItemOperations(backup string, backupItemOperations io.Reader) error {
 	return seekAndPutObject(s.objectStore, s.bucket, s.layout.getBackupItemOperationsKey(backup), backupItemOperations)
 }
 
-func (s *objectBackupStore) PutBackupContents(backup string, backupContents io.Reader) error {
+func (s *backupStore) PutBackupContents(backup string, backupContents io.Reader) error {
 	return seekAndPutObject(s.objectStore, s.bucket, s.layout.getBackupContentsKey(backup), backupContents)
 }
 
-func (s *objectBackupStore) GetDownloadURL(target velerov1api.DownloadTarget) (string, error) {
+func (s *backupStore) GetDownloadURL(target velerov1api.DownloadTarget) (string, error) {
 	switch target.Kind {
 	case velerov1api.DownloadTargetKindBackupContents:
 		return s.objectStore.CreateSignedURL(s.bucket, s.layout.getBackupContentsKey(target.Name), DownloadURLTTL)
@@ -704,7 +704,7 @@ func (s *objectBackupStore) GetDownloadURL(target velerov1api.DownloadTarget) (s
 	}
 }
 
-func (s *objectBackupStore) GetRestoredResourceList(name string) (map[string][]string, error) {
+func (s *backupStore) GetRestoredResourceList(name string) (map[string][]string, error) {
 	list := make(map[string][]string)
 
 	res, err := tryGet(s.objectStore, s.bucket, s.layout.getRestoreResourceListKey(name))
