@@ -22,19 +22,39 @@ import (
 	"strings"
 )
 
+const (
+	BackupStoreVersion10 = "backup-store-1.0"
+	BackupStoreVersion20 = "backup-store-2.0"
+	backupStoreV2Prefix  = "v2"
+)
+
 // BackupStoreLayout defines how Velero's persisted files map to
 // keys in an backup storage.
 type BackupStoreLayout struct {
-	rootPrefix string
-	subdirs    map[string]string
+	formatVersion string
+	rootPrefix    string
+	subdirs       map[string]string
 }
 
 func NewBackupStoreLayout(prefix string) *BackupStoreLayout {
+	return newBackupStoreLayoutWithVersion(prefix, BackupStoreVersion10)
+}
+
+func NewBackupStoreLayoutV2(prefix string) *BackupStoreLayout {
+	return newBackupStoreLayoutWithVersion(prefix, BackupStoreVersion20)
+}
+
+func newBackupStoreLayoutWithVersion(prefix string, version string) *BackupStoreLayout {
 	if prefix != "" && !strings.HasSuffix(prefix, "/") {
 		prefix = prefix + "/"
 	}
 
+	if version == BackupStoreVersion20 {
+		prefix = prefix + backupStoreV2Prefix + "/"
+	}
+
 	subdirs := map[string]string{
+		".":        prefix + "/",
 		"backups":  path.Join(prefix, "backups") + "/",
 		"restores": path.Join(prefix, "restores") + "/",
 		"metadata": path.Join(prefix, "metadata") + "/",
@@ -43,8 +63,9 @@ func NewBackupStoreLayout(prefix string) *BackupStoreLayout {
 	}
 
 	return &BackupStoreLayout{
-		rootPrefix: prefix,
-		subdirs:    subdirs,
+		formatVersion: version,
+		rootPrefix:    prefix,
+		subdirs:       subdirs,
 	}
 }
 
@@ -61,70 +82,216 @@ func (l *BackupStoreLayout) getRestoreDir(restore string) string {
 	return path.Join(l.subdirs["restores"], restore) + "/"
 }
 
+func (l *BackupStoreLayout) getRootDescriptorKey() string {
+	switch l.formatVersion {
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["."], "velero-storage.json")
+	default:
+		return ""
+	}
+}
+
 func (l *BackupStoreLayout) getBackupMetadataKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, "velero-backup.json")
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, "velero-backup.json")
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, "velero-backup.data")
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getBackupContentsKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s.tar.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s.tar.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-resources.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getBackupLogKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-logs.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-logs.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-logs.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getPodVolumeBackupsKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-podvolumebackups.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-podvolumebackups.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-podvolumebackups.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getBackupVolumeSnapshotsKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumesnapshots.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumesnapshots.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumesnapshots.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getBackupItemOperationsKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-itemoperations.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-itemoperations.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-itemoperations.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getBackupResourceListKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-resource-list.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-resource-list.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-resource-list.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getRestoreLogKey(restore string) string {
-	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-logs.gz", restore))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-logs.gz", restore))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-logs.data", restore))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getRestoreResultsKey(restore string) string {
-	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-results.gz", restore))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-results.gz", restore))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-results.data", restore))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getRestoreResourceListKey(restore string) string {
-	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-resource-list.json.gz", restore))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-resource-list.json.gz", restore))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-resource-list.data", restore))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getRestoreItemOperationsKey(restore string) string {
-	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-itemoperations.json.gz", restore))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-itemoperations.json.gz", restore))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-itemoperations.data", restore))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getCSIVolumeSnapshotKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshots.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshots.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshots.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getCSIVolumeSnapshotContentsKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotcontents.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotcontents.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotcontents.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getCSIVolumeSnapshotClassesKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotclasses.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotclasses.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-csi-volumesnapshotclasses.json.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getBackupResultsKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-results.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-results.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-results.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getBackupVolumeInfoKey(backup string) string {
-	return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumeinfo.json.gz", backup))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumeinfo.json.gz", backup))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-volumeinfo.data", backup))
+	default:
+		return ""
+	}
 }
 
 func (l *BackupStoreLayout) getRestoreVolumeInfoKey(restore string) string {
-	return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("%s-volumeinfo.json.gz", restore))
+	switch l.formatVersion {
+	case BackupStoreVersion10:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("%s-volumeinfo.json.gz", restore))
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("%s-volumeinfo.data", restore))
+	default:
+		return ""
+	}
+}
+
+func (l *BackupStoreLayout) getBackupPubliKey(backup string) string {
+	switch l.formatVersion {
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["backups"], backup, fmt.Sprintf("%s-public.json", backup))
+	default:
+		return ""
+	}
+}
+
+func (l *BackupStoreLayout) getRestorePubliKey(restore string) string {
+	switch l.formatVersion {
+	case BackupStoreVersion20:
+		return path.Join(l.subdirs["restores"], restore, fmt.Sprintf("restore-%s-public.json", restore))
+	default:
+		return ""
+	}
 }
