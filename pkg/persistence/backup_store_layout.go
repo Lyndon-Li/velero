@@ -295,3 +295,23 @@ func (l *BackupStoreLayout) getRestorePubliKey(restore string) string {
 		return ""
 	}
 }
+
+func (l *BackupStoreLayout) isAuxiliaryObject(key string) bool {
+	if strings.HasSuffix(key, "-resource-list.data") {
+		return true
+	}
+
+	if strings.HasSuffix(key, "-logs.data") {
+		return true
+	}
+
+	return l.isPublicObject(key)
+}
+
+func (l *BackupStoreLayout) isPublicObject(key string) bool {
+	if strings.HasSuffix(key, "-public.json") {
+		return true
+	}
+
+	return false
+}

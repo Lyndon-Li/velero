@@ -198,7 +198,7 @@ func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, obj
 		objectStoreConfig["credentialsFile"] = credsFile
 	}
 
-	objectStore, err := objectStoreGetter.GetObjectStore(location.Spec.Provider)
+	objectStore, err := newObjectStoreOnBSLFormat(location, objectStoreGetter)
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +218,10 @@ func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, obj
 		layout:      NewBackupStoreLayout(prefix),
 		logger:      log,
 	}, nil
+}
+
+func newObjectStoreOnBSLFormat(location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter) (velero.ObjectStore, error) {
+	return objectStoreGetter.GetObjectStore(location.Spec.Provider)
 }
 
 func (s *backupStore) IsValid() error {
