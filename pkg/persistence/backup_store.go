@@ -17,6 +17,7 @@ limitations under the License.
 package persistence
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -41,26 +42,15 @@ import (
 	"github.com/velero-io/velero/pkg/util/results"
 )
 
-type BackupInfo struct {
-	Name string
-	Metadata,
-	Contents,
-	Log,
-	BackupResults,
-	PodVolumeBackups,
-	VolumeSnapshots,
-	BackupItemOperations,
-	BackupResourceList,
-	CSIVolumeSnapshotClasses,
-	BackupVolumeInfo io.Reader
-}
-
 // BackupStore defines operations for creating, retrieving, and deleting
 // Velero backup and restore data in/from a persistent backup store.
 type BackupStore interface {
 	IsValid() error
 
 	ListBackups() ([]string, error)
+
+	PutStorageDescriptor(descriptor StorageDescriptor) error
+	GetStorageDescriptor() (*StorageDescriptor, error)
 
 	PutBackup(info BackupInfo) error
 	PutBackupMetadata(backup string, backupMetadata io.Reader) error
@@ -80,6 +70,9 @@ type BackupStore interface {
 	// BackupExists checks if the backup metadata file exists in object storage.
 	BackupExists(bucket, backupName string) (bool, error)
 
+	PutBackupPublicData(name string, data io.Reader) error
+	GetBackupPublicData(name string) (*PublicBackupInfo, error)
+
 	DeleteBackup(name string) error
 
 	PutRestoreLog(backup, restore string, log io.Reader) error
@@ -91,6 +84,9 @@ type BackupStore interface {
 	PutRestoreVolumeInfo(restore string, volumeInfo io.Reader) error
 	DeleteRestore(name string) error
 	GetRestoredResourceList(name string) (map[string][]string, error)
+
+	PutRestorePublicData(name string, data io.Reader) error
+	GetRestorePublicData(name string) (*PublicRestoreInfo, error)
 
 	GetDownloadURL(target velerov1api.DownloadTarget) (string, error)
 }
@@ -271,6 +267,22 @@ func (s *backupStore) ListBackups() ([]string, error) {
 	}
 
 	return output, nil
+}
+
+func (s *backupStore) PutStorageDescriptor(descriptor StorageDescriptor) error {
+	key := s.layout.getRootDescriptorKey()
+	if key == "" {
+		return errors.Errorf("storage descriptor is not supported for backup store format %q", s.layout.formatVersion)
+	}
+	data, err := json.Marshal(descriptor)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	return s.objectStore.PutObject(s.bucket, key, bytes.NewReader(data))
+}
+
+func (s *backupStore) GetStorageDescriptor() (*StorageDescriptor, error) {
+	return getJSON[StorageDescriptor](s, s.layout.getRootDescriptorKey())
 }
 
 func (s *backupStore) PutBackup(info BackupInfo) error {
@@ -702,6 +714,58 @@ func (s *backupStore) GetDownloadURL(target velerov1api.DownloadTarget) (string,
 	default:
 		return "", errors.Errorf("unsupported download target kind %q", target.Kind)
 	}
+}
+
+func (s *backupStore) PutBackupPublicData(name string, data io.Reader) error {
+	key := s.layout.getBackupPubliKey(name)
+	if key == "" {
+		return errors.Errorf("backup public data is not supported for backup store format %q", s.layout.formatVersion)
+	}
+	return seekAndPutObject(s.objectStore, s.bucket, key, data)
+}
+
+func (s *backupStore) GetBackupPublicData(name string) (*PublicBackupInfo, error) {
+	return getJSON[PublicBackupInfo](s, s.layout.getBackupPubliKey(name))
+}
+
+func (s *backupStore) PutRestorePublicData(name string, data io.Reader) error {
+	key := s.layout.getRestorePubliKey(name)
+	if key == "" {
+		return errors.Errorf("restore public data is not supported for backup store format %q", s.layout.formatVersion)
+	}
+	return seekAndPutObject(s.objectStore, s.bucket, key, data)
+}
+
+func (s *backupStore) GetRestorePublicData(name string) (*PublicRestoreInfo, error) {
+	return getJSON[PublicRestoreInfo](s, s.layout.getRestorePubliKey(name))
+}
+
+// getJSON reads an uncompressed JSON object. Missing objects are reported as errors.
+func getJSON[T any](s *backupStore, key string) (*T, error) {
+	if key == "" {
+		return nil, errors.Errorf("JSON artifact is not supported for backup store format %q", s.layout.formatVersion)
+	}
+	res, err := s.objectStore.GetObject(s.bucket, key)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Close()
+
+	data, err := io.ReadAll(io.LimitReader(res, maxDecompressedSize+1))
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if len(data) > maxDecompressedSize {
+		return nil, errors.Errorf("JSON object %q exceeds maximum size of %d bytes", key, maxDecompressedSize)
+	}
+	var result *T
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if result == nil {
+		return nil, errors.Errorf("JSON object %q must not be null", key)
+	}
+	return result, nil
 }
 
 func (s *backupStore) GetRestoredResourceList(name string) (map[string][]string, error) {

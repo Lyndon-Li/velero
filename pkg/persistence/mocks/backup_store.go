@@ -762,3 +762,147 @@ func NewBackupStore(t interface {
 
 	return mock
 }
+
+// GetBackupPublicData provides a mock function with given fields: name
+func (_m *BackupStore) GetBackupPublicData(name string) (*persistence.PublicBackupInfo, error) {
+	ret := _m.Called(name)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetBackupPublicData")
+	}
+
+	var r0 *persistence.PublicBackupInfo
+	var r1 error
+	if rf, ok := ret.Get(0).(func(string) (*persistence.PublicBackupInfo, error)); ok {
+		return rf(name)
+	}
+	if rf, ok := ret.Get(0).(func(string) *persistence.PublicBackupInfo); ok {
+		r0 = rf(name)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*persistence.PublicBackupInfo)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(string) error); ok {
+		r1 = rf(name)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// PutBackupPublicData provides a mock function with given fields: name, data
+func (_m *BackupStore) PutBackupPublicData(name string, data io.Reader) error {
+	ret := _m.Called(name, data)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PutBackupPublicData")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(string, io.Reader) error); ok {
+		r0 = rf(name, data)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// GetRestorePublicData provides a mock function with given fields: name
+func (_m *BackupStore) GetRestorePublicData(name string) (*persistence.PublicRestoreInfo, error) {
+	ret := _m.Called(name)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetRestorePublicData")
+	}
+
+	var r0 *persistence.PublicRestoreInfo
+	var r1 error
+	if rf, ok := ret.Get(0).(func(string) (*persistence.PublicRestoreInfo, error)); ok {
+		return rf(name)
+	}
+	if rf, ok := ret.Get(0).(func(string) *persistence.PublicRestoreInfo); ok {
+		r0 = rf(name)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*persistence.PublicRestoreInfo)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(string) error); ok {
+		r1 = rf(name)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// PutRestorePublicData provides a mock function with given fields: name, data
+func (_m *BackupStore) PutRestorePublicData(name string, data io.Reader) error {
+	ret := _m.Called(name, data)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PutRestorePublicData")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(string, io.Reader) error); ok {
+		r0 = rf(name, data)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// GetStorageDescriptor provides a mock function with given fields:
+func (_m *BackupStore) GetStorageDescriptor() (*persistence.StorageDescriptor, error) {
+	ret := _m.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetStorageDescriptor")
+	}
+
+	var r0 *persistence.StorageDescriptor
+	var r1 error
+	if rf, ok := ret.Get(0).(func() (*persistence.StorageDescriptor, error)); ok {
+		return rf()
+	}
+	if rf, ok := ret.Get(0).(func() *persistence.StorageDescriptor); ok {
+		r0 = rf()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*persistence.StorageDescriptor)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func() error); ok {
+		r1 = rf()
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// PutStorageDescriptor provides a mock function with given fields: descriptor
+func (_m *BackupStore) PutStorageDescriptor(descriptor persistence.StorageDescriptor) error {
+	ret := _m.Called(descriptor)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PutStorageDescriptor")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(persistence.StorageDescriptor) error); ok {
+		r0 = rf(descriptor)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
