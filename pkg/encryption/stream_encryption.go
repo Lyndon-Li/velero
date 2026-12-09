@@ -240,6 +240,161 @@ func writeStreamBytes(ctx context.Context, target io.Writer, data []byte) error 
 	return ctx.Err()
 }
 
-func (*streamEncryption) Decrypt(ctx context.Context, target io.Writer, source io.Reader) error {
-	return nil
+func (s *streamEncryption) Decrypt(ctx context.Context, target io.Writer, source io.Reader) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if len(s.encryptionContext.Key) != encryptionKeyLength {
+		return fmt.Errorf("invalid encryption key length %d", len(s.encryptionContext.Key))
+	}
+
+	if len(s.encryptionContext.AAD) == 0 {
+		return errors.New("AAD is empty")
+	}
+
+	input := streamCiphertextReader{source: source}
+	header := make([]byte, streamHeaderSize)
+	if _, err := input.readFull(ctx, header); err != nil {
+		return fmt.Errorf("error reading stream header: %v", err)
+	}
+
+	if string(header[:len(streamMagic)]) != streamMagic {
+		return errors.New("invalid stream magic")
+	}
+
+	if binary.BigEndian.Uint32(header[len(header)-int(unsafe.Sizeof(streamChunkSize)):]) != streamChunkSize {
+		return errors.New("invalid stream chunk size")
+	}
+
+	saltStart := len(streamMagic)
+	nonceStart := saltStart + streamSaltSize
+
+	var aadLength [8]byte
+	binary.BigEndian.PutUint64(aadLength[:], uint64(len(s.encryptionContext.AAD)))
+	binding := sha256.New()
+	binding.Write(header)
+	binding.Write(aadLength[:])
+	binding.Write(s.encryptionContext.AAD)
+	contextHash := binding.Sum(nil)
+
+	key, err := hkdf.Key(sha256.New, s.encryptionContext.Key, header[saltStart:nonceStart], hkdfKeyDescription+"\x00"+string(contextHash), hkdfKeyLength)
+	if err != nil {
+		return fmt.Errorf("error deriving stream key: %v", err)
+	}
+	defer clear(key)
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return fmt.Errorf("error initializing stream cipher: %v", err)
+	}
+
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return fmt.Errorf("error initializing stream AEAD: %v", err)
+	}
+
+	frame := make([]byte, streamFrameHeaderSize)
+
+	ciphertext := make([]byte, int(streamChunkSize)+aead.Overhead())
+
+	plaintext := make([]byte, 0, streamChunkSize)
+	defer clear(plaintext[:cap(plaintext)])
+
+	nonce := make([]byte, aead.NonceSize())
+	copy(nonce, header[nonceStart:nonceStart+streamNoncePrefixSize])
+
+	chunkAAD := make([]byte, len(contextHash)+streamChunkIndexSize+streamFrameHeaderSize)
+	copy(chunkAAD, contextHash)
+
+	for index := uint64(0); index < maxStreamChunks; index++ {
+		if _, err := input.readFull(ctx, frame); err != nil {
+			return fmt.Errorf("error reading ciphertext frame %d: %v", index, err)
+		}
+
+		if frame[4] > 1 {
+			return fmt.Errorf("invalid final flag %d", frame[4])
+		}
+		final := frame[4] == 1
+
+		size := binary.BigEndian.Uint32(frame[:4])
+
+		if size > streamChunkSize || (!final && size != streamChunkSize) || (final && size == streamChunkSize) {
+			return fmt.Errorf("invalid ciphertext frame chunk %d, size %d, final %v", index, size, final)
+		}
+
+		sealed := ciphertext[:int(size)+aead.Overhead()]
+		if _, err := input.readFull(ctx, sealed); err != nil {
+			return fmt.Errorf("error reading ciphertext chunk %d: %v", index, err)
+		}
+
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		binary.BigEndian.PutUint64(nonce[streamNoncePrefixSize:], index)
+		binary.BigEndian.PutUint64(chunkAAD[len(contextHash):], index)
+		copy(chunkAAD[len(contextHash)+streamChunkIndexSize:], frame)
+		plaintext, err = aead.Open(plaintext[:0], nonce, sealed, chunkAAD)
+		if err != nil {
+			return fmt.Errorf("error authenticating ciphertext chunk %d: %v", index, err)
+		}
+
+		if final {
+			var extra [1]byte
+			if _, err := input.readFull(ctx, extra[:]); err != io.EOF {
+				if err != nil {
+					return fmt.Errorf("error checking ciphertext EOF: %v", err)
+				}
+
+				return errors.New("trailing data after final ciphertext frame is not expected")
+			}
+		}
+
+		if err := writeStreamBytes(ctx, target, plaintext); err != nil {
+			return fmt.Errorf("error writing plaintext chunk %d: %v", index, err)
+		}
+
+		if final {
+			return nil
+		}
+	}
+
+	return errors.New("source exceeds chunk limit")
+}
+
+type streamCiphertextReader struct {
+	source io.Reader
+	eof    bool
+}
+
+func (r *streamCiphertextReader) readFull(ctx context.Context, buf []byte) (int, error) {
+	total := 0
+	for total < len(buf) {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+
+		if r.eof {
+			return total, io.EOF
+		}
+
+		n, err := r.source.Read(buf[total:])
+
+		if err != nil && err != io.EOF {
+			return total, err
+		}
+
+		if n < 0 || n > len(buf)-total {
+			return total, errors.New("invalid ciphertext read count")
+		}
+
+		total += n
+
+		if err == io.EOF {
+			r.eof = true
+		}
+	}
+
+	return total, ctx.Err()
 }
