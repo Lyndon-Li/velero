@@ -287,11 +287,11 @@ func TestStreamEncryptionFullChunkWithEOF(t *testing.T) {
 	require.Equal(t, bytes.Repeat([]byte{7}, 65536), plaintext)
 }
 
-func TestStreamChunkReaderFinalChunk(t *testing.T) {
+func TestStreamReaderEOF(t *testing.T) {
 	for _, size := range []int{0, 3, 4} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			calls := 0
-			chunks := streamChunkReader{source: streamTestReader(func(p []byte) (int, error) {
+			chunks := streamReader{source: streamTestReader(func(p []byte) (int, error) {
 				calls++
 				if calls > 1 {
 					return 0, errors.New("read after EOF")
@@ -299,21 +299,21 @@ func TestStreamChunkReaderFinalChunk(t *testing.T) {
 				return copy(p, bytes.Repeat([]byte{7}, size)), io.EOF
 			})}
 			buf := make([]byte, 4)
-			n, err := chunks.readStreamChunk(context.Background(), buf)
+			n, err := chunks.readFull(context.Background(), buf)
 			require.Equal(t, size, n)
 			if size == len(buf) {
 				require.NoError(t, err)
 			} else {
 				require.ErrorIs(t, err, io.EOF)
 			}
-			n, err = chunks.readStreamChunk(context.Background(), buf)
+			n, err = chunks.readFull(context.Background(), buf)
 			require.Zero(t, n)
 			require.ErrorIs(t, err, io.EOF)
 			require.Equal(t, 1, calls)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			_, err = chunks.readStreamChunk(ctx, buf)
+			_, err = chunks.readFull(ctx, buf)
 			require.ErrorIs(t, err, context.Canceled)
 			require.Equal(t, 1, calls)
 		})
@@ -472,7 +472,7 @@ func TestStreamEncryptionDecryptIOErrors(t *testing.T) {
 		return 0, nil
 	})), context.Canceled.Error())
 	for _, count := range []int{-1, 100000} {
-		require.ErrorContains(t, decryptor.Decrypt(context.Background(), io.Discard, streamTestReader(func([]byte) (int, error) { return count, nil })), "invalid ciphertext read count")
+		require.ErrorContains(t, decryptor.Decrypt(context.Background(), io.Discard, streamTestReader(func([]byte) (int, error) { return count, nil })), "invalid read count")
 	}
 }
 
@@ -526,32 +526,5 @@ func TestStreamEncryptionDecryptInvalidContext(t *testing.T) {
 		var output bytes.Buffer
 		require.Error(t, (&streamEncryption{encryptionContext: ec}).Decrypt(context.Background(), &output, bytes.NewReader(nil)))
 		require.Zero(t, output.Len())
-	}
-}
-
-func TestStreamCiphertextReaderEOF(t *testing.T) {
-	for _, size := range []int{0, 2, 4} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			calls := 0
-			reader := streamCiphertextReader{source: streamTestReader(func(p []byte) (int, error) {
-				calls++
-				if calls > 1 {
-					return 0, errors.New("read after EOF")
-				}
-				return copy(p, bytes.Repeat([]byte{7}, size)), io.EOF
-			})}
-			buf := make([]byte, 4)
-			n, err := reader.readFull(context.Background(), buf)
-			require.Equal(t, size, n)
-			if size == len(buf) {
-				require.NoError(t, err)
-			} else {
-				require.ErrorIs(t, err, io.EOF)
-			}
-			n, err = reader.readFull(context.Background(), buf)
-			require.Zero(t, n)
-			require.ErrorIs(t, err, io.EOF)
-			require.Equal(t, 1, calls)
-		})
 	}
 }

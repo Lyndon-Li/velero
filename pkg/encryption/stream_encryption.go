@@ -68,7 +68,7 @@ func NewStreamDecryptor(string, string, io.Reader) (StreamEncryption, error) {
 
 // header: magic (8) | random salt (32) | nonce prefix (4) | chunk size (uint32)
 // frame:  plaintext length (uint32) | final flag (1) | GCM ciphertext + authentication tag
-// nonces: nonce prefix (4) | chunk index (uint64)
+// nonces: nonce prefix (4) | chunk index (8)
 func (s *streamEncryption) Encrypt(ctx context.Context, target io.Writer, source io.Reader) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -110,7 +110,7 @@ func (s *streamEncryption) Encrypt(ctx context.Context, target io.Writer, source
 	}
 	defer clear(key)
 
-	if err := writeStreamBytes(ctx, target, header); err != nil {
+	if err := writeBytes(ctx, target, header); err != nil {
 		return fmt.Errorf("error writing stream header: %v", err)
 	}
 
@@ -135,9 +135,9 @@ func (s *streamEncryption) Encrypt(ctx context.Context, target io.Writer, source
 	chunkAAD := make([]byte, len(contextHash)+streamChunkIndexSize+streamFrameHeaderSize)
 	copy(chunkAAD, contextHash)
 
-	chunks := streamChunkReader{source: source}
+	chunks := streamReader{source: source}
 	for index := uint64(0); index < maxStreamChunks; index++ {
-		n, readErr := chunks.readStreamChunk(ctx, plaintext)
+		n, readErr := chunks.readFull(ctx, plaintext)
 
 		if readErr != nil && readErr != io.EOF {
 			return fmt.Errorf("error reading plaintext chunk %d: %v", index, readErr)
@@ -161,7 +161,7 @@ func (s *streamEncryption) Encrypt(ctx context.Context, target io.Writer, source
 		copy(chunkAAD[len(contextHash)+streamChunkIndexSize:], frame)
 		frame = aead.Seal(frame, nonce, plaintext[:n], chunkAAD)
 
-		if err := writeStreamBytes(ctx, target, frame); err != nil {
+		if err := writeBytes(ctx, target, frame); err != nil {
 			return fmt.Errorf("error writting ciphertext chunk %d: %v", index, err)
 		}
 
@@ -171,73 +171,6 @@ func (s *streamEncryption) Encrypt(ctx context.Context, target io.Writer, source
 	}
 
 	return errors.New("source exceeds chunk limit")
-}
-
-type streamChunkReader struct {
-	source io.Reader
-	eof    bool
-}
-
-func (r *streamChunkReader) readStreamChunk(ctx context.Context, buf []byte) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-
-	if r.eof {
-		return 0, io.EOF
-	}
-
-	total := 0
-	for total < len(buf) {
-		if err := ctx.Err(); err != nil {
-			return total, err
-		}
-
-		n, err := r.source.Read(buf[total:])
-
-		if err != nil && err != io.EOF {
-			return total, err
-		}
-
-		if n < 0 || n > len(buf)-total {
-			return total, errors.New("invalid plaintext read count")
-		}
-
-		total += n
-
-		if err == io.EOF {
-			r.eof = true
-
-			if total == len(buf) {
-				return total, nil
-			}
-
-			return total, io.EOF
-		}
-
-		if total == len(buf) {
-			return total, nil
-		}
-	}
-
-	return total, nil
-}
-
-func writeStreamBytes(ctx context.Context, target io.Writer, data []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	n, err := target.Write(data)
-	if err != nil {
-		return err
-	}
-
-	if n != len(data) {
-		return io.ErrShortWrite
-	}
-
-	return ctx.Err()
 }
 
 func (s *streamEncryption) Decrypt(ctx context.Context, target io.Writer, source io.Reader) error {
@@ -253,7 +186,7 @@ func (s *streamEncryption) Decrypt(ctx context.Context, target io.Writer, source
 		return errors.New("AAD is empty")
 	}
 
-	input := streamCiphertextReader{source: source}
+	input := streamReader{source: source}
 	header := make([]byte, streamHeaderSize)
 	if _, err := input.readFull(ctx, header); err != nil {
 		return fmt.Errorf("error reading stream header: %v", err)
@@ -351,7 +284,7 @@ func (s *streamEncryption) Decrypt(ctx context.Context, target io.Writer, source
 			}
 		}
 
-		if err := writeStreamBytes(ctx, target, plaintext); err != nil {
+		if err := writeBytes(ctx, target, plaintext); err != nil {
 			return fmt.Errorf("error writing plaintext chunk %d: %v", index, err)
 		}
 
@@ -363,12 +296,12 @@ func (s *streamEncryption) Decrypt(ctx context.Context, target io.Writer, source
 	return errors.New("source exceeds chunk limit")
 }
 
-type streamCiphertextReader struct {
+type streamReader struct {
 	source io.Reader
 	eof    bool
 }
 
-func (r *streamCiphertextReader) readFull(ctx context.Context, buf []byte) (int, error) {
+func (r *streamReader) readFull(ctx context.Context, buf []byte) (int, error) {
 	total := 0
 	for total < len(buf) {
 		if err := ctx.Err(); err != nil {
@@ -386,7 +319,7 @@ func (r *streamCiphertextReader) readFull(ctx context.Context, buf []byte) (int,
 		}
 
 		if n < 0 || n > len(buf)-total {
-			return total, errors.New("invalid ciphertext read count")
+			return total, errors.New("invalid read count")
 		}
 
 		total += n
@@ -397,4 +330,21 @@ func (r *streamCiphertextReader) readFull(ctx context.Context, buf []byte) (int,
 	}
 
 	return total, ctx.Err()
+}
+
+func writeBytes(ctx context.Context, target io.Writer, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	n, err := target.Write(data)
+	if err != nil {
+		return err
+	}
+
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+
+	return ctx.Err()
 }
