@@ -1,0 +1,293 @@
+/*
+
+Copyright the Velero contributors.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package persistence
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/encryption"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+type rsdSecretGetterFunc func(namespace, name, key string) (string, error)
+
+func (f rsdSecretGetterFunc) GetSecretValue(namespace, name, key string) (string, error) {
+	return f(namespace, name, key)
+}
+
+func newRSDTestLocation() *velerov1api.BackupStorageLocation {
+	return &velerov1api.BackupStorageLocation{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "velero", Name: "example-bsl"},
+		Spec: velerov1api.BackupStorageLocationSpec{
+			StorageFormat: velerov1api.BackupStorageFormat20,
+			Encryption: &velerov1api.BSLEncryptionConfig{
+				SecretName: "backup-passphrases",
+				AuxiliaryDataEncryptionConfig: velerov1api.AuxiliaryDataEncryption{
+					EncryptLogs: true,
+				},
+			},
+		},
+	}
+}
+
+func TestCreateRSDForBSL(t *testing.T) {
+	location := newRSDTestLocation()
+
+	t.Run("creates a descriptor and wraps a BMK with the BSL passphrase", func(t *testing.T) {
+		const passphrase = "test backup passphrase"
+		getter := rsdSecretGetterFunc(func(namespace, name, key string) (string, error) {
+			require.Equal(t, "velero", namespace)
+			require.Equal(t, "backup-passphrases", name)
+			require.Equal(t, "example-bsl", key)
+			return passphrase, nil
+		})
+		rsd, err := CreateRSDForBSL(location, getter)
+		require.NoError(t, err)
+		require.NotNil(t, rsd)
+		require.Equal(t, string(velerov1api.BackupStorageFormat20), rsd.FormatVersion)
+		require.Equal(t, "zstd", rsd.Compression)
+		require.Equal(t, location.Spec.Encryption.AuxiliaryDataEncryptionConfig, rsd.AuxiliaryDataEncryption)
+		id, err := uuid.Parse(rsd.BSLID)
+		require.NoError(t, err)
+		require.Equal(t, uuid.Version(4), id.Version())
+		require.Equal(t, headerChecksum(rsd), rsd.HeaderChecksum)
+
+		envelope := encryption.EncryptionEnvelope{
+			WrappedKey:     rsd.Encryption.WrappedKey,
+			KeyFingerprint: rsd.Encryption.KeyFingerprint,
+			Salt:           rsd.Encryption.Salt,
+		}
+		bmk, err := encryption.ExtractBMKFromEnvelope(envelope, passphrase)
+		require.NoError(t, err)
+		require.Len(t, bmk, 32)
+	})
+
+	for _, tc := range []struct {
+		name    string
+		modify  func(*velerov1api.BackupStorageLocationSpec)
+		wantErr string
+	}{
+		{"legacy storage format", func(spec *velerov1api.BackupStorageLocationSpec) {
+			spec.StorageFormat = velerov1api.BackupStorageFormat10
+		}, "backup storage format"},
+		{"missing encryption config", func(spec *velerov1api.BackupStorageLocationSpec) {
+			spec.Encryption = nil
+		}, "encryption configurations are empty"},
+		{"missing Secret name", func(spec *velerov1api.BackupStorageLocationSpec) {
+			spec.Encryption.SecretName = ""
+		}, "encryption secret name is empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid := location.DeepCopy()
+			tc.modify(&invalid.Spec)
+			getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) {
+				t.Fatal("invalid location should be rejected before reading the passphrase")
+				return "", nil
+			})
+			rsd, err := CreateRSDForBSL(invalid, getter)
+			require.ErrorContains(t, err, tc.wantErr)
+			require.Nil(t, rsd)
+		})
+	}
+
+	t.Run("preserves Secret lookup errors", func(t *testing.T) {
+		lookupErr := errors.New("Secret lookup failed")
+		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "", lookupErr })
+		rsd, err := CreateRSDForBSL(location, getter)
+		require.ErrorIs(t, err, lookupErr)
+		require.ErrorContains(t, err, "backup-passphrases")
+		require.Nil(t, rsd)
+	})
+
+	t.Run("rejects an empty passphrase", func(t *testing.T) {
+		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "", nil })
+		rsd, err := CreateRSDForBSL(location, getter)
+		require.ErrorContains(t, err, "passphrase is empty")
+		require.Nil(t, rsd)
+	})
+}
+
+func newRSDVerificationFixture(t *testing.T, passphrase string) *velerov1api.BackupStorageLocation {
+	t.Helper()
+	location := newRSDTestLocation()
+	getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return passphrase, nil })
+	rsd, err := CreateRSDForBSL(location, getter)
+	require.NoError(t, err)
+	location.Status.StorageDescriptor = rsd
+	return location
+}
+
+func TestVerifyRSDByBSL(t *testing.T) {
+	const passphrase = "test backup passphrase"
+	location := newRSDVerificationFixture(t, passphrase)
+
+	t.Run("verifies the status descriptor with the BSL passphrase", func(t *testing.T) {
+		getter := rsdSecretGetterFunc(func(namespace, name, key string) (string, error) {
+			require.Equal(t, "velero", namespace)
+			require.Equal(t, "backup-passphrases", name)
+			require.Equal(t, "example-bsl", key)
+			return passphrase, nil
+		})
+		require.NoError(t, VerifyRSDByBSL(location, getter))
+	})
+
+	t.Run("rejects a descriptor whose format differs from the BSL", func(t *testing.T) {
+		invalid := location.DeepCopy()
+		rsd := invalid.Status.StorageDescriptor
+		rsd.FormatVersion = string(velerov1api.BackupStorageFormat10)
+		rsd.HeaderChecksum = headerChecksum(rsd)
+		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return passphrase, nil })
+		require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), `RSD format version "1.0.0" does not match expected version "2.0.0"`)
+	})
+
+	for _, tc := range []struct {
+		name    string
+		modify  func(*velerov1api.BackupStorageLocation)
+		wantErr string
+	}{
+		{"legacy storage format", func(bsl *velerov1api.BackupStorageLocation) {
+			bsl.Spec.StorageFormat = velerov1api.BackupStorageFormat10
+		}, "backup storage format"},
+		{"missing encryption config", func(bsl *velerov1api.BackupStorageLocation) {
+			bsl.Spec.Encryption = nil
+		}, "encryption configurations are empty"},
+		{"missing Secret name", func(bsl *velerov1api.BackupStorageLocation) {
+			bsl.Spec.Encryption.SecretName = ""
+		}, "encryption secret name is empty"},
+		{"missing status descriptor", func(bsl *velerov1api.BackupStorageLocation) {
+			bsl.Status.StorageDescriptor = nil
+		}, "RSD is empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid := location.DeepCopy()
+			tc.modify(invalid)
+			getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) {
+				t.Fatal("invalid BSL should be rejected before reading the passphrase")
+				return "", nil
+			})
+			require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), tc.wantErr)
+		})
+	}
+
+	t.Run("preserves Secret lookup errors", func(t *testing.T) {
+		lookupErr := errors.New("Secret lookup failed")
+		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "", lookupErr })
+		err := VerifyRSDByBSL(location, getter)
+		require.ErrorIs(t, err, lookupErr)
+		require.ErrorContains(t, err, "backup-passphrases")
+	})
+
+	t.Run("rejects the wrong passphrase", func(t *testing.T) {
+		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "wrong passphrase", nil })
+		require.ErrorContains(t, VerifyRSDByBSL(location, getter), "error unwrapping BMK")
+	})
+
+	t.Run("rejects a corrupt descriptor before unwrapping the BMK", func(t *testing.T) {
+		invalid := location.DeepCopy()
+		invalid.Status.StorageDescriptor.BSLID = "changed-id"
+		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "wrong passphrase", nil })
+		require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), "RSD header checksum mismatch")
+	})
+}
+
+func TestVerifyRSDFromFile(t *testing.T) {
+	const passphrase = "test backup passphrase\n"
+	location := newRSDVerificationFixture(t, passphrase)
+	validJSON, err := json.Marshal(location.Status.StorageDescriptor)
+	require.NoError(t, err)
+
+	unsupported := location.Status.StorageDescriptor.DeepCopy()
+	unsupported.FormatVersion = "3.0.0"
+	unsupported.HeaderChecksum = headerChecksum(unsupported)
+	unsupportedJSON, err := json.Marshal(unsupported)
+	require.NoError(t, err)
+
+	corrupt := location.Status.StorageDescriptor.DeepCopy()
+	corrupt.AuxiliaryDataEncryption.EncryptLogs = false
+	corruptJSON, err := json.Marshal(corrupt)
+	require.NoError(t, err)
+
+	badFingerprint := location.Status.StorageDescriptor.DeepCopy()
+	badFingerprint.Encryption.KeyFingerprint = "incorrect-fingerprint"
+	badFingerprint.HeaderChecksum = headerChecksum(badFingerprint)
+	fingerprintJSON, err := json.Marshal(badFingerprint)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		descriptor []byte
+		passphrase []byte
+		wantErr    string
+	}{
+		{"valid descriptor and exact passphrase bytes", validJSON, []byte(passphrase), ""},
+		{"unsupported descriptor version", unsupportedJSON, []byte(passphrase), `RSD format version "3.0.0" does not match expected version "2.0.0"`},
+		{"missing descriptor file", nil, []byte(passphrase), "error reading RSD file"},
+		{"invalid JSON", []byte("{"), []byte(passphrase), "error unmarshalling RSD file"},
+		{"missing passphrase file", validJSON, nil, "error reading passphrase file"},
+		{"empty passphrase file", validJSON, []byte{}, "passphrase is empty"},
+		{"wrong passphrase", validJSON, []byte("wrong passphrase"), "error unwrapping BMK"},
+		{"checksum mismatch", corruptJSON, []byte(passphrase), "RSD header checksum mismatch"},
+		{"fingerprint mismatch", fingerprintJSON, []byte(passphrase), "BMK fingerprint mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			rsdPath := filepath.Join(dir, "velero-storage.json")
+			passphrasePath := filepath.Join(dir, "passphrase")
+			if tc.descriptor != nil {
+				require.NoError(t, os.WriteFile(rsdPath, tc.descriptor, 0600))
+			}
+			if tc.passphrase != nil {
+				require.NoError(t, os.WriteFile(passphrasePath, tc.passphrase, 0600))
+			}
+			err := VerifyRSDFromFile(rsdPath, passphrasePath)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestRSDHeaderChecksum(t *testing.T) {
+	rsd := &velerov1api.StorageDescriptor{
+		FormatVersion:  "backup-store-2.0",
+		BSLID:          "example-bsl",
+		HeaderChecksum: "old-checksum",
+		Encryption: velerov1api.EncryptionEnvelope{
+			WrappedKey:     "example-key",
+			KeyFingerprint: "example-fingerprint",
+			Salt:           "example-salt",
+		},
+		AuxiliaryDataEncryption: velerov1api.AuxiliaryDataEncryption{EncryptLogs: true},
+		Compression:             "zstd",
+	}
+	require.Equal(t, "sha256:993ebeb49692d936f9b159e12bfb791a14f9c7cef712aea73020c37049e66799", headerChecksum(rsd))
+}
+
+func TestRSDHeaderChecksumPreservesFieldBoundaries(t *testing.T) {
+	first := &velerov1api.StorageDescriptor{FormatVersion: "ab", BSLID: "c"}
+	second := &velerov1api.StorageDescriptor{FormatVersion: "a", BSLID: "bc"}
+	require.NotEqual(t, headerChecksum(first), headerChecksum(second))
+}
