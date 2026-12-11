@@ -76,8 +76,8 @@ type BackupStorageLocationSpec struct {
 type StorageFormat string
 
 const (
-	BackupStorageFormat10 StorageFormat = "backup-store-1.0"
-	BackupStorageFormat20 StorageFormat = "backup-store-2.0"
+	BackupStorageFormat10 StorageFormat = "1.0.0"
+	BackupStorageFormat20 StorageFormat = "2.0.0"
 )
 
 // BSLEncryptionConfig specifies client-side encryption settings.
