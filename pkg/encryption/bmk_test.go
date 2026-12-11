@@ -29,11 +29,9 @@ import (
 )
 
 func TestCreateBMKEnvelope(t *testing.T) {
-	bmk := strings.Repeat("\x00\xff", 16)
 	const passphrase = "test backup passphrase"
-	envelope, err := CreateBMKEnvelope(bmk, passphrase)
+	envelope, err := CreateBMKEnvelope(passphrase)
 	require.NoError(t, err)
-	require.Equal(t, fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(bmk))), envelope.KeyFingerprint)
 
 	salt, err := base64.StdEncoding.DecodeString(envelope.Salt)
 	require.NoError(t, err)
@@ -48,38 +46,54 @@ func TestCreateBMKEnvelope(t *testing.T) {
 	require.NoError(t, err)
 	aead, err := cipher.NewGCMWithRandomNonce(block)
 	require.NoError(t, err)
-	unwrapped, err := aead.Open(nil, nil, wrapped, []byte("velero-bmk-envelope-v2.0"))
+	unwrapped, err := aead.Open(nil, nil, wrapped, []byte("velero-bmk-envelope-v1"))
 	require.NoError(t, err)
-	require.Equal(t, []byte(bmk), unwrapped)
+	require.Len(t, unwrapped, 32)
+	require.Equal(t, fmt.Sprintf("sha256:%x", sha256.Sum256(unwrapped)), envelope.KeyFingerprint)
 
-	_, err = aead.Open(nil, nil, wrapped, []byte("velero-bmk-envelope-v3.0"))
+	_, err = aead.Open(nil, nil, wrapped, []byte("velero-bmk-envelope-v2"))
 	require.Error(t, err)
 
-	rewrapped, err := CreateBMKEnvelope(bmk, passphrase)
+	another, err := CreateBMKEnvelope(passphrase)
+	require.NoError(t, err)
+	require.NotEqual(t, envelope.KeyFingerprint, another.KeyFingerprint)
+}
+
+func TestWrapBMKEnvelopePreservesBMK(t *testing.T) {
+	const oldPassphrase = "test backup passphrase"
+	const newPassphrase = "rotated backup passphrase"
+	envelope, err := CreateBMKEnvelope(oldPassphrase)
+	require.NoError(t, err)
+	bmk, err := ExtractBMKFromEnvelope(*envelope, oldPassphrase)
+	require.NoError(t, err)
+
+	rewrapped, err := WrapBMKEnvelope(bmk, newPassphrase)
 	require.NoError(t, err)
 	require.NotEqual(t, envelope.Salt, rewrapped.Salt)
 	require.NotEqual(t, envelope.WrappedKey, rewrapped.WrappedKey)
 	require.Equal(t, envelope.KeyFingerprint, rewrapped.KeyFingerprint)
-	extracted, err := ExtractBMKFromEnvelope(*rewrapped, passphrase)
+	extracted, err := ExtractBMKFromEnvelope(*rewrapped, newPassphrase)
 	require.NoError(t, err)
-	require.Equal(t, []byte(bmk), extracted)
-	require.NoError(t, VerifyBMKEnvelope(*rewrapped, passphrase))
-	require.ErrorContains(t, VerifyBMKEnvelope(*rewrapped, "wrong passphrase"), "error unwrapping BMK")
+	require.Equal(t, bmk, extracted)
+	require.NoError(t, VerifyBMKEnvelope(*rewrapped, newPassphrase))
+	require.ErrorContains(t, VerifyBMKEnvelope(*rewrapped, oldPassphrase), "error unwrapping BMK")
 }
 
 func TestCreateBMKEnvelopeRejectsInvalidInput(t *testing.T) {
-	envelope, err := CreateBMKEnvelope("short", "test backup passphrase")
-	require.ErrorContains(t, err, "invalid BMK length")
-	require.Nil(t, envelope)
-
-	envelope, err = CreateBMKEnvelope(strings.Repeat("b", 32), "")
+	envelope, err := CreateBMKEnvelope("")
 	require.ErrorContains(t, err, "passphrase is empty")
+	require.Nil(t, envelope)
+}
+
+func TestWrapBMKEnvelopeRejectsInvalidBMK(t *testing.T) {
+	envelope, err := WrapBMKEnvelope([]byte("short"), "test backup passphrase")
+	require.ErrorContains(t, err, "invalid BMK length")
 	require.Nil(t, envelope)
 }
 
 func TestExtractBMKFromEnvelopeRejectsInvalidInput(t *testing.T) {
 	const passphrase = "test backup passphrase"
-	envelope, err := CreateBMKEnvelope(strings.Repeat("b", 32), passphrase)
+	envelope, err := CreateBMKEnvelope(passphrase)
 	require.NoError(t, err)
 	bmk, err := ExtractBMKFromEnvelope(*envelope, "")
 	require.ErrorContains(t, err, "passphrase is empty")

@@ -44,7 +44,16 @@ type EncryptionEnvelope struct {
 	Salt           string
 }
 
-func CreateBMKEnvelope(bmk string, passphrase string) (*EncryptionEnvelope, error) {
+func CreateBMKEnvelope(passphrase string) (*EncryptionEnvelope, error) {
+	var bmk [bmkLength]byte
+	if _, err := rand.Read(bmk[:]); err != nil {
+		return nil, fmt.Errorf("error generating BMK: %v", err)
+	}
+
+	return WrapBMKEnvelope(bmk[:], passphrase)
+}
+
+func WrapBMKEnvelope(bmk []byte, passphrase string) (*EncryptionEnvelope, error) {
 	if len(bmk) != bmkLength {
 		return nil, fmt.Errorf("invalid BMK length %d, expected %d bytes", len(bmk), bmkLength)
 	}
@@ -73,8 +82,8 @@ func CreateBMKEnvelope(bmk string, passphrase string) (*EncryptionEnvelope, erro
 		return nil, fmt.Errorf("error initializing BMK wrapping GCM: %v", err)
 	}
 
-	wrapped := aead.Seal(nil, nil, []byte(bmk), []byte(bmkEnvelopeAAD))
-	fingerprint := sha256.Sum256([]byte(bmk))
+	wrapped := aead.Seal(nil, nil, bmk, []byte(bmkEnvelopeAAD))
+	fingerprint := sha256.Sum256(bmk)
 
 	return &EncryptionEnvelope{
 		WrappedKey:     base64.StdEncoding.EncodeToString(wrapped),
