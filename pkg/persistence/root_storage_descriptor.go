@@ -62,7 +62,7 @@ func CreateRSDForBSL(location *velerov1api.BackupStorageLocation, secretGetter S
 		BSLID:                   uuid.NewString(),
 	}
 
-	envelope, err := encryption.CreateBMKEnvelope(passphrase)
+	envelope, err := encryption.CreateBMKEnvelope(passphrase, encryption.CreateBMKAAD(rsd.BSLID))
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating bmk envelope")
 	}
@@ -168,5 +168,5 @@ func verifyRSD(rsd *velerov1api.StorageDescriptor, passphrase string, expectedFo
 		Salt:           rsd.Encryption.Salt,
 	}
 
-	return encryption.VerifyBMKEnvelope(envelope, passphrase)
+	return encryption.VerifyBMKEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))
 }

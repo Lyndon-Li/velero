@@ -21,11 +21,24 @@ import (
 	"encoding/binary"
 )
 
-func CreateAAD(bslID string, backupName string, fileName string) []byte {
+func CreateFileEncryptionAAD(backupName string, fileName string) []byte {
 	binding := sha256.New()
 
 	var length [8]byte
-	for _, field := range []string{bslID, backupName, fileName} {
+	for _, field := range []string{backupName, fileName} {
+		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
+		binding.Write(length[:])
+		binding.Write([]byte(field))
+	}
+
+	return binding.Sum(nil)
+}
+
+func CreateBMKAAD(bslID string) []byte {
+	binding := sha256.New()
+
+	var length [8]byte
+	for _, field := range []string{bslID} {
 		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
 		binding.Write(length[:])
 		binding.Write([]byte(field))

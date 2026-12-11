@@ -78,7 +78,7 @@ func TestCreateRSDForBSL(t *testing.T) {
 			KeyFingerprint: rsd.Encryption.KeyFingerprint,
 			Salt:           rsd.Encryption.Salt,
 		}
-		bmk, err := encryption.ExtractBMKFromEnvelope(envelope, passphrase)
+		bmk, err := encryption.ExtractBMKFromEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))
 		require.NoError(t, err)
 		require.Len(t, bmk, 32)
 	})
@@ -208,6 +208,15 @@ func TestVerifyRSDByBSL(t *testing.T) {
 		invalid.Status.StorageDescriptor.BSLID = "changed-id"
 		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "wrong passphrase", nil })
 		require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), "RSD header checksum mismatch")
+	})
+
+	t.Run("rejects a changed BSL ID even with a valid checksum", func(t *testing.T) {
+		invalid := location.DeepCopy()
+		rsd := invalid.Status.StorageDescriptor
+		rsd.BSLID = "different-bsl"
+		rsd.HeaderChecksum = headerChecksum(rsd)
+		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return passphrase, nil })
+		require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), "error unwrapping BMK")
 	})
 }
 

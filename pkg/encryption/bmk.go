@@ -29,13 +29,13 @@ import (
 )
 
 const (
-	bmkSaltSize         = 16
-	bmkKEKLength        = 32
-	bmkPBKDF2Iterations = 600000
-	bmkEnvelopeAAD      = "velero-bmk-envelope-v1"
-	gcmNonceLength      = 12
-	authTagLength       = 16
-	bmkWrappedKeyLength = gcmNonceLength + bmkLength + authTagLength
+	bmkSaltSize          = 16
+	bmkKEKLength         = 32
+	bmkPBKDF2Iterations  = 600000
+	bmkEnvelopeAADPrefix = "velero-bmk-envelope-v1"
+	gcmNonceLength       = 12
+	authTagLength        = 16
+	bmkWrappedKeyLength  = gcmNonceLength + bmkLength + authTagLength
 )
 
 type EncryptionEnvelope struct {
@@ -44,16 +44,16 @@ type EncryptionEnvelope struct {
 	Salt           string
 }
 
-func CreateBMKEnvelope(passphrase string) (*EncryptionEnvelope, error) {
+func CreateBMKEnvelope(passphrase string, aad []byte) (*EncryptionEnvelope, error) {
 	var bmk [bmkLength]byte
 	if _, err := rand.Read(bmk[:]); err != nil {
 		return nil, fmt.Errorf("error generating BMK: %v", err)
 	}
 
-	return WrapBMKEnvelope(bmk[:], passphrase)
+	return WrapBMKEnvelope(bmk[:], passphrase, aad)
 }
 
-func WrapBMKEnvelope(bmk []byte, passphrase string) (*EncryptionEnvelope, error) {
+func WrapBMKEnvelope(bmk []byte, passphrase string, aad []byte) (*EncryptionEnvelope, error) {
 	if len(bmk) != bmkLength {
 		return nil, fmt.Errorf("invalid BMK length %d, expected %d bytes", len(bmk), bmkLength)
 	}
@@ -82,7 +82,12 @@ func WrapBMKEnvelope(bmk []byte, passphrase string) (*EncryptionEnvelope, error)
 		return nil, fmt.Errorf("error initializing BMK wrapping GCM: %v", err)
 	}
 
-	wrapped := aead.Seal(nil, nil, bmk, []byte(bmkEnvelopeAAD))
+	binding := sha256.New()
+	binding.Write([]byte(bmkEnvelopeAADPrefix))
+	binding.Write(aad)
+	contextHash := binding.Sum(nil)
+
+	wrapped := aead.Seal(nil, nil, bmk, contextHash)
 	fingerprint := sha256.Sum256(bmk)
 
 	return &EncryptionEnvelope{
@@ -92,12 +97,12 @@ func WrapBMKEnvelope(bmk []byte, passphrase string) (*EncryptionEnvelope, error)
 	}, nil
 }
 
-func VerifyBMKEnvelope(envelope EncryptionEnvelope, passphrase string) error {
-	_, err := ExtractBMKFromEnvelope(envelope, passphrase)
+func VerifyBMKEnvelope(envelope EncryptionEnvelope, passphrase string, aad []byte) error {
+	_, err := ExtractBMKFromEnvelope(envelope, passphrase, aad)
 	return err
 }
 
-func ExtractBMKFromEnvelope(envelope EncryptionEnvelope, passphrase string) ([]byte, error) {
+func ExtractBMKFromEnvelope(envelope EncryptionEnvelope, passphrase string, aad []byte) ([]byte, error) {
 	if passphrase == "" {
 		return nil, errors.New("BMK envelope passphrase is empty")
 	}
@@ -135,7 +140,12 @@ func ExtractBMKFromEnvelope(envelope EncryptionEnvelope, passphrase string) ([]b
 		return nil, fmt.Errorf("error initializing BMK wrapping GCM: %v", err)
 	}
 
-	bmk, err := aead.Open(nil, nil, wrapped, []byte(bmkEnvelopeAAD))
+	binding := sha256.New()
+	binding.Write([]byte(bmkEnvelopeAADPrefix))
+	binding.Write(aad)
+	contextHash := binding.Sum(nil)
+
+	bmk, err := aead.Open(nil, nil, wrapped, contextHash)
 	if err != nil {
 		return nil, fmt.Errorf("error unwrapping BMK: %v", err)
 	}

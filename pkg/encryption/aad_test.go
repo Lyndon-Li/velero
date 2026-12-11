@@ -16,14 +16,22 @@ limitations under the License.
 package encryption
 
 import (
+	"crypto/sha256"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestCreateAADPreservesFieldBoundaries(t *testing.T) {
-	aad := CreateAAD("bsl", "ab", "c")
-	require.Equal(t, aad, CreateAAD("bsl", "ab", "c"))
-	require.NotEqual(t, aad, CreateAAD("bsl", "a", "bc"))
-	require.NotEqual(t, aad, CreateAAD("bsla", "b", "c"))
+func TestCreateFileEncryptionAADPreservesFieldBoundaries(t *testing.T) {
+	aad := CreateFileEncryptionAAD("ab", "c")
+	require.Equal(t, aad, CreateFileEncryptionAAD("ab", "c"))
+	require.NotEqual(t, aad, CreateFileEncryptionAAD("a", "bc"))
+	require.NotEqual(t, aad, CreateFileEncryptionAAD("b", "c"))
+}
+
+func TestCreateBMKAAD(t *testing.T) {
+	expected := sha256.Sum256([]byte("\x00\x00\x00\x00\x00\x00\x00\x0bexample-bsl"))
+	aad := CreateBMKAAD("example-bsl")
+	require.Equal(t, expected[:], aad)
+	require.NotEqual(t, aad, CreateBMKAAD("different-bsl"))
 }
