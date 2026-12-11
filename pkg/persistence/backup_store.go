@@ -49,8 +49,8 @@ type BackupStore interface {
 
 	ListBackups() ([]string, error)
 
-	PutStorageDescriptor(descriptor StorageDescriptor) error
-	GetStorageDescriptor() (*StorageDescriptor, error)
+	PutStorageDescriptor(descriptor velerov1api.StorageDescriptor) error
+	GetStorageDescriptor() (*velerov1api.StorageDescriptor, error)
 
 	PutBackup(info BackupInfo) error
 	PutBackupMetadata(backup string, backupMetadata io.Reader) error
@@ -273,7 +273,7 @@ func (s *backupStore) ListBackups() ([]string, error) {
 	return output, nil
 }
 
-func (s *backupStore) PutStorageDescriptor(descriptor StorageDescriptor) error {
+func (s *backupStore) PutStorageDescriptor(descriptor velerov1api.StorageDescriptor) error {
 	key := s.layout.getRootDescriptorKey()
 	if key == "" {
 		return errors.Errorf("storage descriptor is not supported for backup store format %q", s.layout.formatVersion)
@@ -285,8 +285,8 @@ func (s *backupStore) PutStorageDescriptor(descriptor StorageDescriptor) error {
 	return s.objectStore.PutObject(s.bucket, key, bytes.NewReader(data))
 }
 
-func (s *backupStore) GetStorageDescriptor() (*StorageDescriptor, error) {
-	return getJSON[StorageDescriptor](s, s.layout.getRootDescriptorKey())
+func (s *backupStore) GetStorageDescriptor() (*velerov1api.StorageDescriptor, error) {
+	return getJSON[velerov1api.StorageDescriptor](s, s.layout.getRootDescriptorKey())
 }
 
 func (s *backupStore) PutBackup(info BackupInfo) error {

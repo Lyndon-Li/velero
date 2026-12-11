@@ -24,32 +24,58 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	providermocks "github.com/velero-io/velero/pkg/plugin/velero/mocks"
 )
 
 func TestBackupStoreJSONArtifacts(t *testing.T) {
+	descriptor := velerov1api.StorageDescriptor{
+		FormatVersion:  string(velerov1api.BackupStorageFormat20),
+		BSLID:          "example-bsl",
+		Compression:    "zstd",
+		HeaderChecksum: "example-checksum",
+		Encryption: velerov1api.EncryptionEnvelope{
+			WrappedKey:     "example-wrapped-key",
+			KeyFingerprint: "example-fingerprint",
+			Salt:           "example-salt",
+		},
+		AuxiliaryDataEncryption: velerov1api.AuxiliaryDataEncryption{EncryptLogs: true},
+	}
+	const descriptorJSON = `{
+		"formatVersion": "` + string(velerov1api.BackupStorageFormat20) + `",
+		"bslID": "example-bsl",
+		"compression": "zstd",
+		"headerChecksum": "example-checksum",
+		"encryption": {"wrappedKey": "example-wrapped-key", "keyFingerprint": "example-fingerprint", "salt": "example-salt"},
+		"auxiliaryDataEncryption": {"encryptResourceList": false, "encryptLogs": true}
+	}`
 	tests := []struct {
 		name, suffix string
 		put          func(*backupStore) error
 		get          func(*backupStore) (any, error)
+		wantJSON     string
+		wantResult   any
 	}{
 		{"descriptor", "velero-storage.json",
-			func(s *backupStore) error { return s.PutStorageDescriptor(StorageDescriptor{}) },
-			func(s *backupStore) (any, error) { return s.GetStorageDescriptor() }},
+			func(s *backupStore) error { return s.PutStorageDescriptor(descriptor) },
+			func(s *backupStore) (any, error) { return s.GetStorageDescriptor() },
+			descriptorJSON, &descriptor},
 		{"backup public data", "backups/example/example-public.json",
 			func(s *backupStore) error {
 				reader := strings.NewReader("{}")
 				_, _ = reader.Seek(0, io.SeekEnd)
 				return s.PutBackupPublicData("example", reader)
 			},
-			func(s *backupStore) (any, error) { return s.GetBackupPublicData("example") }},
+			func(s *backupStore) (any, error) { return s.GetBackupPublicData("example") },
+			"{}", &PublicBackupInfo{}},
 		{"restore public data", "restores/example/restore-example-public.json",
 			func(s *backupStore) error {
 				reader := strings.NewReader("{}")
 				_, _ = reader.Seek(0, io.SeekEnd)
 				return s.PutRestorePublicData("example", reader)
 			},
-			func(s *backupStore) (any, error) { return s.GetRestorePublicData("example") }},
+			func(s *backupStore) (any, error) { return s.GetRestorePublicData("example") },
+			"{}", &PublicRestoreInfo{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -58,14 +84,14 @@ func TestBackupStoreJSONArtifacts(t *testing.T) {
 					h := newBackupStoreTestHarness("bucket", prefix)
 					h.layout = NewBackupStoreLayoutV2(prefix)
 					require.NoError(t, tt.put(h.backupStore))
-					assert.Equal(t, []byte("{}"), h.objectStore.Data["bucket"][prefix+"v2/"+tt.suffix])
+					assert.JSONEq(t, tt.wantJSON, string(h.objectStore.Data["bucket"][prefix+"v2/"+tt.suffix]))
 					result, err := tt.get(h.backupStore)
 					require.NoError(t, err)
-					assert.NotNil(t, result)
+					assert.Equal(t, tt.wantResult, result)
 				})
 			}
 			t.Run("unsupported layout", func(t *testing.T) {
-				for _, version := range []string{BackupStoreVersion10, "unknown"} {
+				for _, version := range []velerov1api.StorageFormat{velerov1api.BackupStorageFormat10, "unknown"} {
 					h := newBackupStoreTestHarness("bucket", "")
 					h.layout = newBackupStoreLayoutWithVersion("", version)
 					require.Error(t, tt.put(h.backupStore))

@@ -25,6 +25,8 @@ import (
 )
 
 // BackupStorageLocationSpec defines the desired state of a Velero BackupStorageLocation
+// +kubebuilder:validation:XValidation:rule="(has(self.encryption) && has(self.encryption.auxiliaryDataEncryptionConfig) && has(self.encryption.auxiliaryDataEncryptionConfig.encryptLogs) && self.encryption.auxiliaryDataEncryptionConfig.encryptLogs) == (has(oldSelf.encryption) && has(oldSelf.encryption.auxiliaryDataEncryptionConfig) && has(oldSelf.encryption.auxiliaryDataEncryptionConfig.encryptLogs) && oldSelf.encryption.auxiliaryDataEncryptionConfig.encryptLogs)",message="auxiliary log encryption is immutable after BSL creation"
+// +kubebuilder:validation:XValidation:rule="(has(self.encryption) && has(self.encryption.auxiliaryDataEncryptionConfig) && has(self.encryption.auxiliaryDataEncryptionConfig.encryptResourceList) && self.encryption.auxiliaryDataEncryptionConfig.encryptResourceList) == (has(oldSelf.encryption) && has(oldSelf.encryption.auxiliaryDataEncryptionConfig) && has(oldSelf.encryption.auxiliaryDataEncryptionConfig.encryptResourceList) && oldSelf.encryption.auxiliaryDataEncryptionConfig.encryptResourceList)",message="auxiliary resource list encryption is immutable after BSL creation"
 type BackupStorageLocationSpec struct {
 	// Provider is the provider of the backup storage.
 	Provider string `json:"provider"`
@@ -56,6 +58,39 @@ type BackupStorageLocationSpec struct {
 	// +optional
 	// +nullable
 	ValidationFrequency *metav1.Duration `json:"validationFrequency,omitempty"`
+
+	// StorageFormat specifies the backup storage format version for this location.
+	// If omitted, defaults to "1.0.0"
+	// +optional
+	// +kubebuilder:default:="1.0.0"
+	StorageFormat StorageFormat `json:"storageFormat,omitempty"`
+
+	// Encryption specifies client-side encryption settings in this location.
+	// +optional
+	// +nullable
+	Encryption *BSLEncryptionConfig `json:"encryption,omitempty"`
+}
+
+// StorageFormat represents the backup storage format version.
+// +kubebuilder:validation:Enum="1.0.0";"2.0.0"
+type StorageFormat string
+
+const (
+	BackupStorageFormat10 StorageFormat = "backup-store-1.0"
+	BackupStorageFormat20 StorageFormat = "backup-store-2.0"
+)
+
+// BSLEncryptionConfig specifies client-side encryption settings.
+type BSLEncryptionConfig struct {
+	// SecretName specifies the Kubernetes Secret containing the passphrase.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	SecretName string `json:"secretName"`
+
+	// AuxiliaryDataEncryptionConfig specifies encryption settings for auxiliary data when initializing new storage.
+	// An omitted setting leaves encryption disabled for that data.
+	// +optional
+	AuxiliaryDataEncryptionConfig AuxiliaryDataEncryption `json:"auxiliaryDataEncryptionConfig,omitempty"`
 }
 
 // BackupStorageLocationStatus defines the observed state of BackupStorageLocation
@@ -94,6 +129,10 @@ type BackupStorageLocationStatus struct {
 	// will be removed entirely as of v2.0.
 	// +optional
 	AccessMode BackupStorageLocationAccessMode `json:"accessMode,omitempty"`
+
+	// StorageDescriptor records the in-cluster clone of the root storage descriptor.
+	// +optional
+	StorageDescriptor *StorageDescriptor `json:"storageDescriptor,omitempty"`
 }
 
 // TODO(2.0) After converting all resources to use the runtime-controller client,

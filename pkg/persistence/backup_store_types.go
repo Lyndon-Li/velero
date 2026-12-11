@@ -32,9 +32,6 @@ type BackupInfo struct {
 	BackupVolumeInfo io.Reader
 }
 
-type StorageDescriptor struct {
-}
-
 type PublicBackupInfo struct {
 }
 
