@@ -69,6 +69,10 @@ func newBackupStoreLayoutWithVersion(prefix string, version velerov1api.StorageF
 	}
 }
 
+func (l *BackupStoreLayout) getShortKey(key string) string {
+	return strings.Trim(key, l.rootPrefix)
+}
+
 func (l *BackupStoreLayout) isValidSubdir(name string) bool {
 	_, ok := l.subdirs[name]
 	return ok

@@ -58,12 +58,10 @@ const (
 	hkdfKeyDescription           = "velero-stream-v1/key"
 )
 
-func NewStreamEncryptor(string, string) (StreamEncryption, error) {
-	return &streamEncryption{}, nil
-}
-
-func NewStreamDecryptor(string, string, io.Reader) (StreamEncryption, error) {
-	return &streamEncryption{}, nil
+func NewStreamEncryption(encryptionContext EncryptionContext) (StreamEncryption, error) {
+	return &streamEncryption{
+		encryptionContext: encryptionContext,
+	}, nil
 }
 
 // header: magic (8) | random salt (32) | nonce prefix (4) | chunk size (uint32)

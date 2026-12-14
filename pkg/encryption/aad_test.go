@@ -23,10 +23,10 @@ import (
 )
 
 func TestCreateFileEncryptionAADPreservesFieldBoundaries(t *testing.T) {
-	aad := CreateFileEncryptionAAD("ab", "c")
-	require.Equal(t, aad, CreateFileEncryptionAAD("ab", "c"))
-	require.NotEqual(t, aad, CreateFileEncryptionAAD("a", "bc"))
-	require.NotEqual(t, aad, CreateFileEncryptionAAD("b", "c"))
+	aad := CreateFileEncryptionAAD("ab")
+	require.Equal(t, aad, CreateFileEncryptionAAD("ab"))
+	require.NotEqual(t, aad, CreateFileEncryptionAAD("a b"))
+	require.NotEqual(t, aad, CreateFileEncryptionAAD("a"))
 }
 
 func TestCreateBMKAAD(t *testing.T) {

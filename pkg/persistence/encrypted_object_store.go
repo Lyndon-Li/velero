@@ -30,22 +30,22 @@ import (
 )
 
 type encryptedObjectStore struct {
-	config  map[string]string
-	backend velero.ObjectStore
-	layout  *BackupStoreLayout
-	logger  logrus.FieldLogger
+	config     map[string]string
+	backend    velero.ObjectStore
+	layout     *BackupStoreLayout
+	passphrase string
+	logger     logrus.FieldLogger
 
-	newEncryptor func(bucket, key string) (encryption.StreamEncryption, error)
-	newDecryptor func(bucket, key string, source io.Reader) (encryption.StreamEncryption, error)
+	newEncryption func(encryption.EncryptionContext) (encryption.StreamEncryption, error)
 }
 
-func newEncryptedObjectStore(backend velero.ObjectStore, layout *BackupStoreLayout, logger logrus.FieldLogger) *encryptedObjectStore {
+func newEncryptedObjectStore(backend velero.ObjectStore, layout *BackupStoreLayout, passphrase string, logger logrus.FieldLogger) *encryptedObjectStore {
 	o := &encryptedObjectStore{
-		backend:      backend,
-		layout:       layout,
-		logger:       logger,
-		newEncryptor: encryption.NewStreamEncryptor,
-		newDecryptor: encryption.NewStreamDecryptor,
+		backend:       backend,
+		layout:        layout,
+		logger:        logger,
+		passphrase:    passphrase,
+		newEncryption: encryption.NewStreamEncryption,
 	}
 
 	return o
@@ -60,7 +60,10 @@ func (o *encryptedObjectStore) PutObject(bucket, key string, body io.Reader) err
 		return o.backend.PutObject(bucket, key, body)
 	}
 
-	encryptor, err := o.newEncryptor(bucket, key)
+	encryption, err := o.newEncryption(encryption.EncryptionContext{
+		Key: []byte(o.passphrase),
+		AAD: encryption.CreateFileEncryptionAAD(o.layout.getShortKey(key)),
+	})
 	if err != nil {
 		return errors.Wrapf(err, "error initializing encryption for object %s", key)
 	}
@@ -69,7 +72,7 @@ func (o *encryptedObjectStore) PutObject(bucket, key string, body io.Reader) err
 	defer reader.Close()
 
 	go func() {
-		err := encryptor.Encrypt(context.Background(), writer, body)
+		err := encryption.Encrypt(context.Background(), writer, body)
 		if err != nil {
 			o.logger.WithError(err).Errorf("Failed to encrypt object %s", key)
 		}
@@ -95,7 +98,10 @@ func (o *encryptedObjectStore) GetObject(bucket, key string) (io.ReadCloser, err
 	}
 
 	obj = &closeOnceReadCloser{ReadCloser: obj}
-	encryptor, err := o.newDecryptor(bucket, key, obj)
+	encryption, err := o.newEncryption(encryption.EncryptionContext{
+		Key: []byte(o.passphrase),
+		AAD: encryption.CreateFileEncryptionAAD(o.layout.getShortKey(key)),
+	})
 	if err != nil {
 		if err := obj.Close(); err != nil {
 			o.logger.WithError(err).Warnf("Failed to close backend reader for object %s", key)
@@ -110,7 +116,7 @@ func (o *encryptedObjectStore) GetObject(bucket, key string) (io.ReadCloser, err
 	go func() {
 		defer close(done)
 		defer cancel()
-		err := encryptor.Decrypt(ctx, writer, obj)
+		err := encryption.Decrypt(ctx, writer, obj)
 		if err != nil {
 			o.logger.WithError(err).Errorf("Failed to decrypt object %s", key)
 		}

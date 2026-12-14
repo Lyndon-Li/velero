@@ -32,6 +32,8 @@ import (
 	velerotest "github.com/velero-io/velero/pkg/test"
 )
 
+const testObjectStorePassphrase = "test passphrase"
+
 type testStreamEncryption struct {
 	decrypt        func(io.Writer, io.Reader) error
 	decryptContext func(context.Context, io.Writer, io.Reader) error
@@ -135,7 +137,7 @@ func TestEncryptedObjectStoreGetObject(t *testing.T) {
 
 func TestEncryptedObjectStoreGetObjectBackendError(t *testing.T) {
 	expected := errors.New("get failed")
-	store := newEncryptedObjectStore(encryptedTestBackend{err: expected}, NewBackupStoreLayoutV2(""), velerotest.NewLogger())
+	store := newEncryptedObjectStore(encryptedTestBackend{err: expected}, NewBackupStoreLayoutV2(""), testObjectStorePassphrase, velerotest.NewLogger())
 	reader, err := store.GetObject("bucket", "key")
 	require.ErrorIs(t, err, expected)
 	require.Nil(t, reader)
@@ -206,11 +208,9 @@ func TestEncryptedObjectStoreGetObjectReadError(t *testing.T) {
 	require.EqualValues(t, 1, source.closes.Load())
 }
 
-// Each test operation receives its own cipher; the production store retains only
-// the factory, not shared encryption state.
 func newTestEncryptedObjectStore(backend velero.ObjectStore, cipher encryption.StreamEncryption) *encryptedObjectStore {
-	store := newEncryptedObjectStore(backend, NewBackupStoreLayoutV2(""), velerotest.NewLogger())
-	store.newDecryptor = func(string, string, io.Reader) (encryption.StreamEncryption, error) { return cipher, nil }
+	store := newEncryptedObjectStore(backend, NewBackupStoreLayoutV2(""), testObjectStorePassphrase, velerotest.NewLogger())
+	store.newEncryption = func(encryption.EncryptionContext) (encryption.StreamEncryption, error) { return cipher, nil }
 	return store
 }
 
@@ -225,9 +225,8 @@ func TestEncryptedObjectStoreInitializationErrors(t *testing.T) {
 	store := newEncryptedObjectStore(encryptedTestBackend{source: source, put: func(string, string, io.Reader) error {
 		t.Error("backend upload should not start after initialization failure")
 		return nil
-	}}, NewBackupStoreLayoutV2(""), velerotest.NewLogger())
-	store.newEncryptor = func(string, string) (encryption.StreamEncryption, error) { return nil, initErr }
-	store.newDecryptor = func(string, string, io.Reader) (encryption.StreamEncryption, error) { return nil, initErr }
+	}}, NewBackupStoreLayoutV2(""), testObjectStorePassphrase, velerotest.NewLogger())
+	store.newEncryption = func(encryption.EncryptionContext) (encryption.StreamEncryption, error) { return nil, initErr }
 	err := store.PutObject("bucket", "key", strings.NewReader("plaintext"))
 	require.ErrorIs(t, err, initErr)
 	reader, err := store.GetObject("bucket", "key")
@@ -238,62 +237,61 @@ func TestEncryptedObjectStoreInitializationErrors(t *testing.T) {
 }
 
 func TestEncryptedObjectStorePerOperationInitialization(t *testing.T) {
+	const shortKey = "backups/example/example-logs.data"
+	const objectKey = "v2/" + shortKey
 	var uploads []string
 	backend := encryptedTestBackend{put: func(bucket, key string, r io.Reader) error {
 		require.Equal(t, "bucket", bucket)
-		require.Equal(t, "key", key)
+		require.Equal(t, objectKey, key)
 		data, err := io.ReadAll(r)
 		uploads = append(uploads, string(data))
 		return err
 	}}
-	store := newEncryptedObjectStore(backend, NewBackupStoreLayoutV2(""), velerotest.NewLogger())
-	encryptCalls := 0
-	store.newEncryptor = func(bucket, key string) (encryption.StreamEncryption, error) {
-		require.Equal(t, "bucket", bucket)
-		require.Equal(t, "key", key)
-		encryptCalls++
+	store := newEncryptedObjectStore(backend, NewBackupStoreLayoutV2(""), testObjectStorePassphrase, velerotest.NewLogger())
+	initializations := 0
+	store.newEncryption = func(ctx encryption.EncryptionContext) (encryption.StreamEncryption, error) {
+		require.Equal(t, []byte(testObjectStorePassphrase), ctx.Key)
+		require.Equal(t, encryption.CreateFileEncryptionAAD(shortKey), ctx.AAD)
+		initializations++
 		used := false
-		return testStreamEncryption{encrypt: func(ctx context.Context, w io.Writer, r io.Reader) error {
-			if ctx == nil {
-				return errors.New("missing encryption context")
-			}
-			if err := ctx.Err(); err != nil {
+		return testStreamEncryption{
+			encrypt: func(ctx context.Context, w io.Writer, r io.Reader) error {
+				if ctx == nil {
+					return errors.New("missing encryption context")
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if used {
+					return errors.New("encryption instance reused")
+				}
+				used = true
+				_, err := io.Copy(w, r)
 				return err
-			}
-			if used {
-				return errors.New("encryption instance reused")
-			}
-			used = true
-			_, err := io.Copy(w, r)
-			return err
-		}}, nil
-	}
-	decryptCalls := 0
-	store.newDecryptor = func(bucket, key string, source io.Reader) (encryption.StreamEncryption, error) {
-		require.Equal(t, "bucket", bucket)
-		require.Equal(t, "key", key)
-		decryptCalls++
-		header := make([]byte, len("header:"))
-		if _, err := io.ReadFull(source, header); err != nil {
-			return nil, err
-		}
-		require.Equal(t, "header:", string(header))
-		used := false
-		return testStreamEncryption{decrypt: func(w io.Writer, r io.Reader) error {
-			if used {
-				return errors.New("decryption instance reused")
-			}
-			used = true
-			_, err := io.Copy(w, r)
-			return err
-		}}, nil
+			},
+			decrypt: func(w io.Writer, r io.Reader) error {
+				if used {
+					return errors.New("encryption instance reused")
+				}
+				used = true
+				header := make([]byte, len("header:"))
+				if _, err := io.ReadFull(r, header); err != nil {
+					return err
+				}
+				if string(header) != "header:" {
+					return errors.New("unexpected ciphertext header")
+				}
+				_, err := io.Copy(w, r)
+				return err
+			},
+		}, nil
 	}
 	for range 2 {
-		require.NoError(t, store.PutObject("bucket", "key", strings.NewReader("plaintext")))
+		require.NoError(t, store.PutObject("bucket", objectKey, strings.NewReader("plaintext")))
 		source := &trackedEncryptedSource{ReadCloser: io.NopCloser(strings.NewReader("header:plaintext"))}
 		backend.source = source
 		store.backend = backend
-		reader, err := store.GetObject("bucket", "key")
+		reader, err := store.GetObject("bucket", objectKey)
 		require.NoError(t, err)
 		// The producer is blocked writing plaintext until the caller starts reading.
 		require.EqualValues(t, 0, source.closes.Load())
@@ -303,8 +301,7 @@ func TestEncryptedObjectStorePerOperationInitialization(t *testing.T) {
 		require.NoError(t, reader.Close())
 		require.EqualValues(t, 1, source.closes.Load())
 	}
-	require.Equal(t, 2, encryptCalls)
-	require.Equal(t, 2, decryptCalls)
+	require.Equal(t, 4, initializations)
 	require.Equal(t, []string{"plaintext", "plaintext"}, uploads)
 }
 
@@ -313,8 +310,8 @@ func TestEncryptedObjectStorePutObjectEncryptionError(t *testing.T) {
 	store := newEncryptedObjectStore(encryptedTestBackend{put: func(_, _ string, r io.Reader) error {
 		_, err := io.Copy(io.Discard, r)
 		return err
-	}}, NewBackupStoreLayoutV2(""), velerotest.NewLogger())
-	store.newEncryptor = func(string, string) (encryption.StreamEncryption, error) {
+	}}, NewBackupStoreLayoutV2(""), testObjectStorePassphrase, velerotest.NewLogger())
+	store.newEncryption = func(encryption.EncryptionContext) (encryption.StreamEncryption, error) {
 		return testStreamEncryption{encrypt: func(context.Context, io.Writer, io.Reader) error { return expected }}, nil
 	}
 	require.ErrorIs(t, store.PutObject("bucket", "key", strings.NewReader("plaintext")), expected)
@@ -331,8 +328,8 @@ func TestEncryptedObjectStorePutObjectBackendFailure(t *testing.T) {
 			t.Error("encryption did not start")
 		}
 		return expected
-	}}, NewBackupStoreLayoutV2(""), velerotest.NewLogger())
-	store.newEncryptor = func(string, string) (encryption.StreamEncryption, error) {
+	}}, NewBackupStoreLayoutV2(""), testObjectStorePassphrase, velerotest.NewLogger())
+	store.newEncryption = func(encryption.EncryptionContext) (encryption.StreamEncryption, error) {
 		return testStreamEncryption{encrypt: func(ctx context.Context, w io.Writer, r io.Reader) error {
 			close(started)
 			_, err := io.Copy(w, r)
@@ -447,17 +444,10 @@ func TestEncryptedObjectStoreObjectEncryption(t *testing.T) {
 			{"unknown object", prefix + "unknown", true},
 		} {
 			t.Run(prefix+tt.name, func(t *testing.T) {
-				store := newEncryptedObjectStore(newInMemoryObjectStore("bucket"), layout, velerotest.NewLogger())
+				store := newEncryptedObjectStore(newInMemoryObjectStore("bucket"), layout, testObjectStorePassphrase, velerotest.NewLogger())
 				require.Equal(t, tt.encrypted, store.isObjectEncrypted(tt.key))
 				expected := errors.New("crypto initialization reached")
-				store.newEncryptor = func(bucket, key string) (encryption.StreamEncryption, error) {
-					require.Equal(t, "bucket", bucket)
-					require.Equal(t, tt.key, key)
-					return nil, expected
-				}
-				store.newDecryptor = func(bucket, key string, _ io.Reader) (encryption.StreamEncryption, error) {
-					require.Equal(t, "bucket", bucket)
-					require.Equal(t, tt.key, key)
+				store.newEncryption = func(encryption.EncryptionContext) (encryption.StreamEncryption, error) {
 					return nil, expected
 				}
 				const payload = `{"name":"example"}`
@@ -497,10 +487,9 @@ func TestEncryptedObjectStorePublicDataDelegation(t *testing.T) {
 		require.Same(t, body, gotBody)
 		return expected
 	}}
-	store := newEncryptedObjectStore(backend, layout, velerotest.NewLogger())
+	store := newEncryptedObjectStore(backend, layout, testObjectStorePassphrase, velerotest.NewLogger())
 	// A public object must never require crypto initialization.
-	store.newEncryptor = nil
-	store.newDecryptor = nil
+	store.newEncryption = nil
 	require.ErrorIs(t, store.PutObject("bucket", key, body), expected)
 	reader, err := store.GetObject("bucket", key)
 	require.NoError(t, err)

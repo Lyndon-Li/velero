@@ -21,11 +21,11 @@ import (
 	"encoding/binary"
 )
 
-func CreateFileEncryptionAAD(backupName string, fileName string) []byte {
+func CreateFileEncryptionAAD(filePath string) []byte {
 	binding := sha256.New()
 
 	var length [8]byte
-	for _, field := range []string{backupName, fileName} {
+	for _, field := range []string{filePath} {
 		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
 		binding.Write(length[:])
 		binding.Write([]byte(field))
