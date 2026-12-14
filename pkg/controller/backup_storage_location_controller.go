@@ -243,7 +243,7 @@ func (r *backupStorageLocationReconciler) Reconcile(ctx context.Context, req ctr
 			return
 		}
 
-		backupStore, err := r.backupStoreGetter.Get(&location, pluginManager, log)
+		backupStore, err := r.backupStoreGetter.Get(ctx, &location, pluginManager, log)
 		if err != nil {
 			log.WithError(err).Error("Error getting a backup store")
 			return

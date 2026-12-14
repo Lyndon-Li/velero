@@ -203,7 +203,7 @@ func (r *downloadRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		pluginManager := r.newPluginManager(log)
 		defer pluginManager.CleanupClients()
 
-		backupStore, err := r.backupStoreGetter.Get(location, pluginManager, log)
+		backupStore, err := r.backupStoreGetter.Get(ctx, location, pluginManager, log)
 		if err != nil {
 			log.WithError(err).Error("Error getting a backup store")
 			// Fail to get backup store is due to BSL setting issue or credential issue.

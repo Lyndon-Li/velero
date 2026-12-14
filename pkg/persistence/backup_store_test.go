@@ -35,6 +35,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/velero-io/velero/internal/credentials"
+	credentialmocks "github.com/velero-io/velero/internal/credentials/mocks"
 	"github.com/velero-io/velero/internal/volume"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/builder"
@@ -1051,8 +1052,10 @@ func TestNewBackupStoreGetter(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			getter := NewBackupStoreGetter(tc.credFileStore)
-			res, err := getter.Get(tc.location, tc.objectStoreGetter, velerotest.NewLogger())
+			location := tc.location.DeepCopy()
+			location.Spec.StorageFormat = velerov1api.BackupStorageFormat10
+			getter := NewBackupStoreGetter(tc.credFileStore, nil)
+			res, err := getter.Get(t.Context(), location, tc.objectStoreGetter, velerotest.NewLogger())
 			if tc.wantErr != "" {
 				require.EqualError(t, err, tc.wantErr)
 			} else {
@@ -1064,6 +1067,87 @@ func TestNewBackupStoreGetter(t *testing.T) {
 				assert.Equal(t, tc.wantBucket, store.bucket)
 				assert.Equal(t, tc.wantPrefix, store.layout.rootPrefix)
 			}
+		})
+	}
+}
+
+func TestNewBackupStoreGetterV2(t *testing.T) {
+	const passphrase = "test-passphrase"
+	encryption := &velerov1api.BSLEncryptionConfig{SecretName: "backup-passphrases"}
+	lookupErr := errors.New("secret not found")
+
+	tests := []struct {
+		name       string
+		encryption *velerov1api.BSLEncryptionConfig
+		wantLookup bool
+		lookupErr  error
+		wantErr    string
+	}{
+		{
+			name:       "initializes the encrypted object store",
+			encryption: encryption,
+			wantLookup: true,
+		},
+		{
+			name:    "missing encryption configuration",
+			wantErr: "encryption configuration is empty for 2.0 BSL",
+		},
+		{
+			name:       "missing encryption secret name",
+			encryption: &velerov1api.BSLEncryptionConfig{},
+			wantErr:    "encryption secret is empty for 2.0 BSL",
+		},
+		{
+			name:       "missing secret store",
+			encryption: encryption,
+			wantErr:    "no secret getter for passphrase",
+		},
+		{
+			name:       "passphrase lookup fails",
+			encryption: encryption,
+			wantLookup: true,
+			lookupErr:  lookupErr,
+			wantErr:    "error getting passphrase from secret backup-passphrases: secret not found",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			location := builder.ForBackupStorageLocation("velero", "location").Provider("provider").Bucket("bucket").Prefix("prefix").Result()
+			location.Spec.StorageFormat = velerov1api.BackupStorageFormat20
+			location.Spec.Encryption = tc.encryption
+
+			ctx := t.Context()
+			var secretStore credentials.SecretStore
+			if tc.wantLookup {
+				secrets := credentialmocks.NewSecretStore(t)
+				selector := builder.ForSecretKeySelector("backup-passphrases", "location").Result()
+				secrets.On("Get", ctx, selector).Return(passphrase, tc.lookupErr).Once()
+				secretStore = secrets
+			}
+
+			backend := newInMemoryObjectStore("bucket")
+			getter := NewBackupStoreGetter(nil, secretStore)
+			res, err := getter.Get(ctx, location, objectStoreGetter{"provider": backend}, velerotest.NewLogger())
+			if tc.wantErr != "" {
+				require.EqualError(t, err, tc.wantErr)
+				if tc.lookupErr != nil {
+					assert.ErrorIs(t, err, tc.lookupErr)
+				}
+				assert.Nil(t, res)
+				assert.Nil(t, backend.Config)
+				return
+			}
+
+			require.NoError(t, err)
+			store, ok := res.(*backupStore)
+			require.True(t, ok)
+			encrypted, ok := store.objectStore.(*encryptedObjectStore)
+			require.True(t, ok)
+			assert.Same(t, backend, encrypted.backend)
+			assert.Same(t, store.layout, encrypted.layout)
+			assert.Equal(t, passphrase, encrypted.passphrase)
+			assert.Equal(t, map[string]string{"bucket": "bucket", "prefix": "prefix"}, backend.Config)
 		})
 	}
 }
@@ -1084,7 +1168,7 @@ func TestNewBackupStoreGetterConfig(t *testing.T) {
 		{
 			name:     "location with bucket but no prefix has config initialized with bucket and empty prefix",
 			location: builder.ForBackupStorageLocation("", "").Provider(provider).Bucket(bucket).Result(),
-			getter:   NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil)),
+			getter:   NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil), nil),
 			wantConfig: map[string]string{
 				"bucket": "bucket",
 				"prefix": "",
@@ -1093,7 +1177,7 @@ func TestNewBackupStoreGetterConfig(t *testing.T) {
 		{
 			name:     "location with bucket and prefix has config initialized with bucket and prefix",
 			location: builder.ForBackupStorageLocation("", "").Provider(provider).Bucket(bucket).Prefix("prefix").Result(),
-			getter:   NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil)),
+			getter:   NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil), nil),
 			wantConfig: map[string]string{
 				"bucket": "bucket",
 				"prefix": "prefix",
@@ -1102,7 +1186,7 @@ func TestNewBackupStoreGetterConfig(t *testing.T) {
 		{
 			name:     "location with CACert is initialized with caCert",
 			location: builder.ForBackupStorageLocation("", "").Provider(provider).Bucket(bucket).CACert([]byte("cacert-data")).Result(),
-			getter:   NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil)),
+			getter:   NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil), nil),
 			wantConfig: map[string]string{
 				"bucket": "bucket",
 				"prefix": "",
@@ -1114,7 +1198,7 @@ func TestNewBackupStoreGetterConfig(t *testing.T) {
 			location: builder.ForBackupStorageLocation("", "").Provider(provider).Bucket(bucket).Credential(
 				builder.ForSecretKeySelector("does-not-exist", "does-not-exist").Result(),
 			).Result(),
-			getter: NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("/tmp/credentials/secret-file", nil)),
+			getter: NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("/tmp/credentials/secret-file", nil), nil),
 			wantConfig: map[string]string{
 				"bucket":          "bucket",
 				"prefix":          "",
@@ -1126,7 +1210,7 @@ func TestNewBackupStoreGetterConfig(t *testing.T) {
 			location: builder.ForBackupStorageLocation("", "").Provider(provider).Bucket(bucket).CACertRef(
 				builder.ForSecretKeySelector("cacert-secret", "ca.crt").Result(),
 			).Result(),
-			getter: NewBackupStoreGetterWithSecretStore(
+			getter: NewBackupStoreGetter(
 				velerotest.NewFakeCredentialsFileStore("", nil),
 				velerotest.NewFakeCredentialsSecretStore("cacert-from-secret", nil),
 			),
@@ -1141,7 +1225,7 @@ func TestNewBackupStoreGetterConfig(t *testing.T) {
 			location: builder.ForBackupStorageLocation("", "").Provider(provider).Bucket(bucket).CACertRef(
 				builder.ForSecretKeySelector("cacert-secret", "ca.crt").Result(),
 			).Result(),
-			getter: NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil)),
+			getter: NewBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil), nil),
 			wantConfig: map[string]string{
 				"bucket": "bucket",
 				"prefix": "",
@@ -1153,8 +1237,10 @@ func TestNewBackupStoreGetterConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			objStore := newInMemoryObjectStore(bucket)
 			objStoreGetter := &objectStoreGetter{provider: objStore}
+			location := tc.location.DeepCopy()
+			location.Spec.StorageFormat = velerov1api.BackupStorageFormat10
 
-			_, err := tc.getter.Get(tc.location, objStoreGetter, velerotest.NewLogger())
+			_, err := tc.getter.Get(t.Context(), location, objStoreGetter, velerotest.NewLogger())
 			require.NoError(t, err)
 			require.Equal(t, tc.wantConfig, objStore.Config)
 		})

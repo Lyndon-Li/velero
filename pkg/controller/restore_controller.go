@@ -601,7 +601,7 @@ func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *ap
 	pluginManager := r.newPluginManager(restoreLog)
 	defer pluginManager.CleanupClients()
 
-	backupStore, err := r.backupStoreGetter.Get(info.location, pluginManager, r.logger)
+	backupStore, err := r.backupStoreGetter.Get(ctx, info.location, pluginManager, r.logger)
 	if err != nil {
 		return err
 	}
@@ -721,7 +721,7 @@ func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *ap
 
 	// re-instantiate the backup store because credentials could have changed since the original
 	// instantiation, if this was a long-running restore
-	backupStore, err = r.backupStoreGetter.Get(info.location, pluginManager, r.logger)
+	backupStore, err = r.backupStoreGetter.Get(ctx, info.location, pluginManager, r.logger)
 	if err != nil {
 		return errors.Wrap(err, "error setting up backup store to persist log and results files")
 	}
@@ -837,7 +837,7 @@ func (r *restoreReconciler) deleteExternalResources(ctx context.Context, restore
 	pluginManager := r.newPluginManager(r.logger)
 	defer pluginManager.CleanupClients()
 
-	backupStore, err := r.backupStoreGetter.Get(backupInfo.location, pluginManager, r.logger)
+	backupStore, err := r.backupStoreGetter.Get(ctx, backupInfo.location, pluginManager, r.logger)
 	if err != nil {
 		return errors.Wrap(err, fmt.Sprintf("can't get backupStore, backup: %s", restore.Spec.BackupName))
 	}

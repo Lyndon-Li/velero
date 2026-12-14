@@ -569,7 +569,7 @@ func (s *server) runControllers(defaultVolumeSnapshotLocations map[string]string
 		return clientmgmt.NewManager(logger, s.logLevel, s.pluginRegistry)
 	}
 
-	backupStoreGetter := persistence.NewBackupStoreGetterWithSecretStore(s.credentialFileStore, s.credentialSecretStore)
+	backupStoreGetter := persistence.NewBackupStoreGetter(s.credentialFileStore, s.credentialSecretStore)
 
 	backupTracker := controller.NewBackupTracker()
 

@@ -36,6 +36,7 @@ import (
 	"github.com/velero-io/velero/internal/credentials"
 	"github.com/velero-io/velero/internal/volume"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/builder"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/plugin/velero"
 	"github.com/velero-io/velero/pkg/util"
@@ -111,29 +112,23 @@ type ObjectStoreGetter interface {
 // BackupStoreGetter is a type that can get a velero.BackupStore for a
 // given BackupStorageLocation and ObjectStore.
 type BackupStoreGetter interface {
-	Get(location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error)
+	Get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error)
 }
 
 type backupStoreGetter struct {
-	credentialStore credentials.FileStore
-	secretStore     credentials.SecretStore
+	fileStore   credentials.FileStore
+	secretStore credentials.SecretStore
 }
 
-// NewBackupStoreGetter returns a BackupStoreGetter that can get a velero.BackupStore.
-func NewBackupStoreGetter(credentialStore credentials.FileStore) BackupStoreGetter {
-	return &backupStoreGetter{credentialStore: credentialStore}
-}
-
-// NewBackupStoreGetterWithSecretStore returns a BackupStoreGetter with SecretStore
-// support for resolving caCertRef from Kubernetes Secrets.
-func NewBackupStoreGetterWithSecretStore(credentialStore credentials.FileStore, secretStore credentials.SecretStore) BackupStoreGetter {
+// NewBackupStoreGetterWithSecretStore returns a BackupStoreGetter that can get a velero.BackupStore.
+func NewBackupStoreGetter(fileStore credentials.FileStore, secretStore credentials.SecretStore) BackupStoreGetter {
 	return &backupStoreGetter{
-		credentialStore: credentialStore,
-		secretStore:     secretStore,
+		fileStore:   fileStore,
+		secretStore: secretStore,
 	}
 }
 
-func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error) {
+func (b *backupStoreGetter) Get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error) {
 	if location.Spec.ObjectStorage == nil {
 		return nil, errors.New("backup storage location does not use object storage")
 	}
@@ -177,7 +172,7 @@ func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, obj
 	// Prefer caCertRef (from Secret) over inline caCert (deprecated).
 	if location.Spec.ObjectStorage.CACertRef != nil {
 		if b.secretStore != nil {
-			caCertString, err := b.secretStore.Get(context.TODO(), location.Spec.ObjectStorage.CACertRef)
+			caCertString, err := b.secretStore.Get(ctx, location.Spec.ObjectStorage.CACertRef)
 			if err != nil {
 				return nil, errors.Wrap(err, "error getting CA certificate from secret")
 			}
@@ -190,7 +185,7 @@ func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, obj
 	// If the BSL specifies a credential, fetch its path on disk and pass to
 	// plugin via the config.
 	if location.Spec.Credential != nil {
-		credsFile, err := b.credentialStore.Path(context.TODO(), location.Spec.Credential)
+		credsFile, err := b.fileStore.Path(ctx, location.Spec.Credential)
 		if err != nil {
 			return nil, errors.Wrap(err, "unable to get credentials")
 		}
@@ -198,7 +193,14 @@ func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, obj
 		objectStoreConfig["credentialsFile"] = credsFile
 	}
 
-	objectStore, err := newObjectStoreOnBSLFormat(location, objectStoreGetter)
+	layout := NewBackupStoreLayout(prefix)
+
+	log := logger.WithFields(logrus.Fields(map[string]any{
+		"bucket": bucket,
+		"prefix": prefix,
+	}))
+
+	objectStore, err := newObjectStoreOnBSLFormat(ctx, location, objectStoreGetter, layout, b.secretStore, log)
 	if err != nil {
 		return nil, err
 	}
@@ -207,21 +209,45 @@ func (b *backupStoreGetter) Get(location *velerov1api.BackupStorageLocation, obj
 		return nil, err
 	}
 
-	log := logger.WithFields(logrus.Fields(map[string]any{
-		"bucket": bucket,
-		"prefix": prefix,
-	}))
-
 	return &backupStore{
 		objectStore: objectStore,
 		bucket:      bucket,
-		layout:      NewBackupStoreLayout(prefix),
+		layout:      layout,
 		logger:      log,
 	}, nil
 }
 
-func newObjectStoreOnBSLFormat(location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter) (velero.ObjectStore, error) {
-	return objectStoreGetter.GetObjectStore(location.Spec.Provider)
+func newObjectStoreOnBSLFormat(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, layout *BackupStoreLayout, storageSecret credentials.SecretStore, logger logrus.FieldLogger) (velero.ObjectStore, error) {
+	store, err := objectStoreGetter.GetObjectStore(location.Spec.Provider)
+	if err != nil {
+		return nil, errors.Wrapf(err, "error getting object store for provider %s", location.Spec.Provider)
+	}
+
+	switch location.Spec.StorageFormat {
+	case velerov1api.BackupStorageFormat10:
+		return store, nil
+	case velerov1api.BackupStorageFormat20:
+		if location.Spec.Encryption == nil {
+			return nil, errors.New("encryption configuration is empty for 2.0 BSL")
+		}
+
+		if location.Spec.Encryption.SecretName == "" {
+			return nil, errors.New("encryption secret is empty for 2.0 BSL")
+		}
+
+		if storageSecret == nil {
+			return nil, errors.New("no secret getter for passphrase")
+		}
+
+		passphrase, err := storageSecret.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
+		if err != nil {
+			return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
+		}
+
+		return newEncryptedObjectStore(store, layout, passphrase, logger), nil
+	default:
+		return nil, errors.Errorf("unsupported format %s", location.Spec.StorageFormat)
+	}
 }
 
 func (s *backupStore) IsValid() error {

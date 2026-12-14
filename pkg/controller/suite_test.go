@@ -137,7 +137,7 @@ func (t *testEnvironment) stop() error {
 type fakeErrorBackupStoreGetter struct {
 }
 
-func (f *fakeErrorBackupStoreGetter) Get(*velerov1api.BackupStorageLocation, persistence.ObjectStoreGetter, logrus.FieldLogger) (persistence.BackupStore, error) {
+func (f *fakeErrorBackupStoreGetter) Get(context.Context, *velerov1api.BackupStorageLocation, persistence.ObjectStoreGetter, logrus.FieldLogger) (persistence.BackupStore, error) {
 	return nil, fmt.Errorf("some error")
 }
 
@@ -145,7 +145,7 @@ type fakeSingleObjectBackupStoreGetter struct {
 	store persistence.BackupStore
 }
 
-func (f *fakeSingleObjectBackupStoreGetter) Get(*velerov1api.BackupStorageLocation, persistence.ObjectStoreGetter, logrus.FieldLogger) (persistence.BackupStore, error) {
+func (f *fakeSingleObjectBackupStoreGetter) Get(context.Context, *velerov1api.BackupStorageLocation, persistence.ObjectStoreGetter, logrus.FieldLogger) (persistence.BackupStore, error) {
 	return f.store, nil
 }
 
@@ -159,7 +159,7 @@ type fakeObjectBackupStoreGetter struct {
 	stores map[string]*persistencemocks.BackupStore
 }
 
-func (f *fakeObjectBackupStoreGetter) Get(loc *velerov1api.BackupStorageLocation, _ persistence.ObjectStoreGetter, _ logrus.FieldLogger) (persistence.BackupStore, error) {
+func (f *fakeObjectBackupStoreGetter) Get(ctx context.Context, loc *velerov1api.BackupStorageLocation, _ persistence.ObjectStoreGetter, _ logrus.FieldLogger) (persistence.BackupStore, error) {
 	return f.stores[loc.Name], nil
 }
 

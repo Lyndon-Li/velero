@@ -917,7 +917,7 @@ func (b *backupReconciler) runBackup(backup *pkgbackup.Request) error {
 		return err
 	}
 	backupLog.Info("Setting up backup store to check for backup existence")
-	backupStore, err := b.backupStoreGetter.Get(backup.StorageLocation, pluginManager, backupLog)
+	backupStore, err := b.backupStoreGetter.Get(b.ctx, backup.StorageLocation, pluginManager, backupLog)
 	if err != nil {
 		return err
 	}
@@ -1011,7 +1011,7 @@ func (b *backupReconciler) runBackup(backup *pkgbackup.Request) error {
 	// re-instantiate the backup store because credentials could have changed since the original
 	// instantiation, if this was a long-running backup
 	backupLog.Info("Setting up backup store to persist the backup")
-	backupStore, err = b.backupStoreGetter.Get(backup.StorageLocation, pluginManager, backupLog)
+	backupStore, err = b.backupStoreGetter.Get(b.ctx, backup.StorageLocation, pluginManager, backupLog)
 	if err != nil {
 		return err
 	}

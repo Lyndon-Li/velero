@@ -6142,7 +6142,7 @@ type fakeSingleObjectBackupStoreGetter struct {
 	store persistence.BackupStore
 }
 
-func (f *fakeSingleObjectBackupStoreGetter) Get(*velerov1.BackupStorageLocation, persistence.ObjectStoreGetter, logrus.FieldLogger) (persistence.BackupStore, error) {
+func (f *fakeSingleObjectBackupStoreGetter) Get(context.Context, *velerov1.BackupStorageLocation, persistence.ObjectStoreGetter, logrus.FieldLogger) (persistence.BackupStore, error) {
 	return f.store, nil
 }
 

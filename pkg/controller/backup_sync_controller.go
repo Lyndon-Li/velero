@@ -102,7 +102,7 @@ func (b *backupSyncReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	log.Debug("Checking backup location for backups to sync into cluster")
 
-	backupStore, err := b.backupStoreGetter.Get(location, pluginManager, log)
+	backupStore, err := b.backupStoreGetter.Get(ctx, location, pluginManager, log)
 	if err != nil {
 		log.WithError(err).Error("Error getting backup store for this location")
 		return ctrl.Result{}, nil

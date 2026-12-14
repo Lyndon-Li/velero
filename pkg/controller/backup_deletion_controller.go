@@ -247,7 +247,7 @@ func (r *backupDeletionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	pluginManager := r.newPluginManager(log)
 	defer pluginManager.CleanupClients()
 
-	backupStore, err := r.backupStoreGetter.Get(location, pluginManager, log)
+	backupStore, err := r.backupStoreGetter.Get(ctx, location, pluginManager, log)
 	if err != nil {
 		log.WithError(err).Error("Error getting the backup store")
 		err2 := r.patchDeleteBackupRequestWithError(ctx, dbr, errors.Wrap(err, "error getting the backup store"))

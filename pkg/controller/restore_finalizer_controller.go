@@ -146,7 +146,7 @@ func (r *restoreFinalizerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	pluginManager := r.newPluginManager(r.logger)
 	defer pluginManager.CleanupClients()
-	backupStore, err := r.backupStoreGetter.Get(info.location, pluginManager, r.logger)
+	backupStore, err := r.backupStoreGetter.Get(ctx, info.location, pluginManager, r.logger)
 	if err != nil {
 		log.WithError(err).Error("error getting backup store")
 		return ctrl.Result{}, errors.Wrap(err, "error getting backup store")
