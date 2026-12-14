@@ -86,11 +86,6 @@ type BSLEncryptionConfig struct {
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	SecretName string `json:"secretName"`
-
-	// AuxiliaryDataEncryptionConfig specifies encryption settings for auxiliary data when initializing new storage.
-	// An omitted setting leaves encryption disabled for that data.
-	// +optional
-	AuxiliaryDataEncryptionConfig AuxiliaryDataEncryption `json:"auxiliaryDataEncryptionConfig,omitempty"`
 }
 
 // BackupStorageLocationStatus defines the observed state of BackupStorageLocation

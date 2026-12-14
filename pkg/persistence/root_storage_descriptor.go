@@ -56,10 +56,8 @@ func CreateRSDForBSL(location *velerov1api.BackupStorageLocation, secretGetter S
 	}
 
 	rsd := &velerov1api.StorageDescriptor{
-		FormatVersion:           string(location.Spec.StorageFormat),
-		AuxiliaryDataEncryption: location.Spec.Encryption.AuxiliaryDataEncryptionConfig,
-		Compression:             BackupStoreCompression,
-		BSLID:                   uuid.NewString(),
+		FormatVersion: string(location.Spec.StorageFormat),
+		BSLID:         uuid.NewString(),
 	}
 
 	envelope, err := encryption.CreateBMKEnvelope(passphrase, encryption.CreateBMKAAD(rsd.BSLID))
@@ -130,23 +128,10 @@ func headerChecksum(rsd *velerov1api.StorageDescriptor) string {
 		rsd.Encryption.WrappedKey,
 		rsd.Encryption.KeyFingerprint,
 		rsd.Encryption.Salt,
-		rsd.Compression,
 	} {
 		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
 		digest.Write(length[:])
 		digest.Write([]byte(field))
-	}
-
-	for _, enabled := range []bool{
-		rsd.AuxiliaryDataEncryption.EncryptResourceList,
-		rsd.AuxiliaryDataEncryption.EncryptLogs,
-	} {
-		var flag [1]byte
-		if enabled {
-			flag[0] = 1
-		}
-
-		digest.Write(flag[:])
 	}
 
 	return fmt.Sprintf("sha256:%x", digest.Sum(nil))

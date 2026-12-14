@@ -43,9 +43,6 @@ func newRSDTestLocation() *velerov1api.BackupStorageLocation {
 			StorageFormat: velerov1api.BackupStorageFormat20,
 			Encryption: &velerov1api.BSLEncryptionConfig{
 				SecretName: "backup-passphrases",
-				AuxiliaryDataEncryptionConfig: velerov1api.AuxiliaryDataEncryption{
-					EncryptLogs: true,
-				},
 			},
 		},
 	}
@@ -66,8 +63,6 @@ func TestCreateRSDForBSL(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, rsd)
 		require.Equal(t, string(velerov1api.BackupStorageFormat20), rsd.FormatVersion)
-		require.Equal(t, "zstd", rsd.Compression)
-		require.Equal(t, location.Spec.Encryption.AuxiliaryDataEncryptionConfig, rsd.AuxiliaryDataEncryption)
 		id, err := uuid.Parse(rsd.BSLID)
 		require.NoError(t, err)
 		require.Equal(t, uuid.Version(4), id.Version())
@@ -233,7 +228,7 @@ func TestVerifyRSDFromFile(t *testing.T) {
 	require.NoError(t, err)
 
 	corrupt := location.Status.StorageDescriptor.DeepCopy()
-	corrupt.AuxiliaryDataEncryption.EncryptLogs = false
+	corrupt.Encryption.WrappedKey += "x"
 	corruptJSON, err := json.Marshal(corrupt)
 	require.NoError(t, err)
 
@@ -281,7 +276,7 @@ func TestVerifyRSDFromFile(t *testing.T) {
 
 func TestRSDHeaderChecksum(t *testing.T) {
 	rsd := &velerov1api.StorageDescriptor{
-		FormatVersion:  "backup-store-2.0",
+		FormatVersion:  "2.0.0",
 		BSLID:          "example-bsl",
 		HeaderChecksum: "old-checksum",
 		Encryption: velerov1api.EncryptionEnvelope{
@@ -289,10 +284,8 @@ func TestRSDHeaderChecksum(t *testing.T) {
 			KeyFingerprint: "example-fingerprint",
 			Salt:           "example-salt",
 		},
-		AuxiliaryDataEncryption: velerov1api.AuxiliaryDataEncryption{EncryptLogs: true},
-		Compression:             "zstd",
 	}
-	require.Equal(t, "sha256:993ebeb49692d936f9b159e12bfb791a14f9c7cef712aea73020c37049e66799", headerChecksum(rsd))
+	require.Equal(t, "sha256:82245d82b7f68b0e101d680d801622480c1dae5072d290ac5deb257c734947d3", headerChecksum(rsd))
 }
 
 func TestRSDHeaderChecksumPreservesFieldBoundaries(t *testing.T) {
