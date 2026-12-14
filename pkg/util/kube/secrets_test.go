@@ -22,7 +22,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1api "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/velero-io/velero/pkg/builder"
 	velerotest "github.com/velero-io/velero/pkg/test"
@@ -95,51 +94,4 @@ func TestGetSecretKey(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestSecretGetterGetSecretValue(t *testing.T) {
-	const passphrase = " backup passphrase\n"
-	const secretName = "backup-passphrases"
-	client := velerotest.NewFakeControllerRuntimeClient(t,
-		builder.ForSecret("other", secretName).Data(map[string][]byte{
-			"example-bsl": []byte("other namespace passphrase"),
-		}).Result(),
-		builder.ForSecret("velero", secretName).Data(map[string][]byte{
-			"example-bsl": []byte(passphrase),
-			"other-bsl":   []byte("other key passphrase"),
-			"nil":         nil,
-			"empty":       {},
-		}).Result(),
-	)
-	getter := &SecretGetter{Ctx: t.Context(), Client: client}
-
-	t.Run("returns the requested value verbatim", func(t *testing.T) {
-		value, err := getter.GetSecretValue("velero", secretName, "example-bsl")
-		require.NoError(t, err)
-		require.Equal(t, passphrase, value)
-	})
-
-	t.Run("preserves the Secret not found error", func(t *testing.T) {
-		value, err := getter.GetSecretValue("missing-namespace", secretName, "example-bsl")
-		require.True(t, apierrors.IsNotFound(err), "expected a Secret not found error, got %v", err)
-		require.Empty(t, value)
-	})
-
-	t.Run("returns an error for a missing key", func(t *testing.T) {
-		value, err := getter.GetSecretValue("velero", secretName, "missing-key")
-		require.ErrorContains(t, err, `"backup-passphrases" secret is missing data for key "missing-key"`)
-		require.Empty(t, value)
-	})
-
-	t.Run("returns an error for a nil value", func(t *testing.T) {
-		value, err := getter.GetSecretValue("velero", secretName, "nil")
-		require.ErrorContains(t, err, "no value for key nil from secret backup-passphrases")
-		require.Empty(t, value)
-	})
-
-	t.Run("returns an explicitly empty value", func(t *testing.T) {
-		value, err := getter.GetSecretValue("velero", secretName, "empty")
-		require.NoError(t, err)
-		require.Empty(t, value)
-	})
 }

@@ -202,25 +202,3 @@ func DeleteConfigMapsWithLabel(ctx context.Context, client corev1client.CoreV1In
 		}
 	}
 }
-
-type SecretGetter struct {
-	Ctx    context.Context
-	Client kbclient.Client
-}
-
-func (g *SecretGetter) GetSecretValue(namespace string, name string, key string) (string, error) {
-	value, err := GetSecretKey(g.Ctx, g.Client, namespace, &corev1api.SecretKeySelector{
-		Name: name,
-		Key:  key,
-	})
-
-	if err != nil {
-		return "", err
-	}
-
-	if value == nil {
-		return "", errors.Errorf("no value for key %s from secret %s", key, name)
-	}
-
-	return string(value), nil
-}

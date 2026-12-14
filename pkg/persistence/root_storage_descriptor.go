@@ -17,6 +17,7 @@ limitations under the License.
 package persistence
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -25,7 +26,9 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
+	"github.com/velero-io/velero/internal/credentials"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/builder"
 	"github.com/velero-io/velero/pkg/encryption"
 )
 
@@ -33,11 +36,7 @@ const (
 	BackupStoreCompression = "zstd"
 )
 
-type SecretGetter interface {
-	GetSecretValue(string, string, string) (string, error)
-}
-
-func CreateRSDForBSL(location *velerov1api.BackupStorageLocation, secretGetter SecretGetter) (*velerov1api.StorageDescriptor, error) {
+func CreateRSDForBSL(ctx context.Context, location *velerov1api.BackupStorageLocation, secretStore credentials.SecretStore) (*velerov1api.StorageDescriptor, error) {
 	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
 		return nil, errors.Errorf("RSD is not support by backup storage format %s", location.Spec.StorageFormat)
 	}
@@ -50,7 +49,7 @@ func CreateRSDForBSL(location *velerov1api.BackupStorageLocation, secretGetter S
 		return nil, errors.New("encryption secret name is empty")
 	}
 
-	passphrase, err := secretGetter.GetSecretValue(location.Namespace, location.Spec.Encryption.SecretName, location.Name)
+	passphrase, err := secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
 	if err != nil {
 		return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
 	}
@@ -74,7 +73,7 @@ func CreateRSDForBSL(location *velerov1api.BackupStorageLocation, secretGetter S
 	return rsd, nil
 }
 
-func VerifyRSDByBSL(location *velerov1api.BackupStorageLocation, secretGetter SecretGetter) error {
+func VerifyRSDByBSL(ctx context.Context, location *velerov1api.BackupStorageLocation, secretStore credentials.SecretStore) error {
 	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
 		return errors.Errorf("RSD is not support by backup storage format %s", location.Spec.StorageFormat)
 	}
@@ -91,7 +90,7 @@ func VerifyRSDByBSL(location *velerov1api.BackupStorageLocation, secretGetter Se
 		return errors.New("RSD is empty")
 	}
 
-	passphrase, err := secretGetter.GetSecretValue(location.Namespace, location.Spec.Encryption.SecretName, location.Name)
+	passphrase, err := secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
 	if err != nil {
 		return errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
 	}

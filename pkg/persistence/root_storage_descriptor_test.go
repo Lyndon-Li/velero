@@ -17,6 +17,7 @@ limitations under the License.
 package persistence
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -27,13 +28,14 @@ import (
 	"github.com/stretchr/testify/require"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/encryption"
+	corev1api "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-type rsdSecretGetterFunc func(namespace, name, key string) (string, error)
+type rsdSecretStoreFunc func(context.Context, *corev1api.SecretKeySelector) (string, error)
 
-func (f rsdSecretGetterFunc) GetSecretValue(namespace, name, key string) (string, error) {
-	return f(namespace, name, key)
+func (f rsdSecretStoreFunc) Get(ctx context.Context, selector *corev1api.SecretKeySelector) (string, error) {
+	return f(ctx, selector)
 }
 
 func newRSDTestLocation() *velerov1api.BackupStorageLocation {
@@ -53,13 +55,14 @@ func TestCreateRSDForBSL(t *testing.T) {
 
 	t.Run("creates a descriptor and wraps a BMK with the BSL passphrase", func(t *testing.T) {
 		const passphrase = "test backup passphrase"
-		getter := rsdSecretGetterFunc(func(namespace, name, key string) (string, error) {
-			require.Equal(t, "velero", namespace)
-			require.Equal(t, "backup-passphrases", name)
-			require.Equal(t, "example-bsl", key)
+		ctx := t.Context()
+		store := rsdSecretStoreFunc(func(requestCtx context.Context, selector *corev1api.SecretKeySelector) (string, error) {
+			require.Equal(t, ctx, requestCtx)
+			require.Equal(t, "backup-passphrases", selector.Name)
+			require.Equal(t, "example-bsl", selector.Key)
 			return passphrase, nil
 		})
-		rsd, err := CreateRSDForBSL(location, getter)
+		rsd, err := CreateRSDForBSL(ctx, location, store)
 		require.NoError(t, err)
 		require.NotNil(t, rsd)
 		require.Equal(t, string(velerov1api.BackupStorageFormat20), rsd.FormatVersion)
@@ -96,11 +99,11 @@ func TestCreateRSDForBSL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invalid := location.DeepCopy()
 			tc.modify(&invalid.Spec)
-			getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) {
+			store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) {
 				t.Fatal("invalid location should be rejected before reading the passphrase")
 				return "", nil
 			})
-			rsd, err := CreateRSDForBSL(invalid, getter)
+			rsd, err := CreateRSDForBSL(t.Context(), invalid, store)
 			require.ErrorContains(t, err, tc.wantErr)
 			require.Nil(t, rsd)
 		})
@@ -108,16 +111,16 @@ func TestCreateRSDForBSL(t *testing.T) {
 
 	t.Run("preserves Secret lookup errors", func(t *testing.T) {
 		lookupErr := errors.New("Secret lookup failed")
-		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "", lookupErr })
-		rsd, err := CreateRSDForBSL(location, getter)
+		store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return "", lookupErr })
+		rsd, err := CreateRSDForBSL(t.Context(), location, store)
 		require.ErrorIs(t, err, lookupErr)
 		require.ErrorContains(t, err, "backup-passphrases")
 		require.Nil(t, rsd)
 	})
 
 	t.Run("rejects an empty passphrase", func(t *testing.T) {
-		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "", nil })
-		rsd, err := CreateRSDForBSL(location, getter)
+		store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return "", nil })
+		rsd, err := CreateRSDForBSL(t.Context(), location, store)
 		require.ErrorContains(t, err, "passphrase is empty")
 		require.Nil(t, rsd)
 	})
@@ -126,8 +129,8 @@ func TestCreateRSDForBSL(t *testing.T) {
 func newRSDVerificationFixture(t *testing.T, passphrase string) *velerov1api.BackupStorageLocation {
 	t.Helper()
 	location := newRSDTestLocation()
-	getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return passphrase, nil })
-	rsd, err := CreateRSDForBSL(location, getter)
+	store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return passphrase, nil })
+	rsd, err := CreateRSDForBSL(t.Context(), location, store)
 	require.NoError(t, err)
 	location.Status.StorageDescriptor = rsd
 	return location
@@ -138,13 +141,14 @@ func TestVerifyRSDByBSL(t *testing.T) {
 	location := newRSDVerificationFixture(t, passphrase)
 
 	t.Run("verifies the status descriptor with the BSL passphrase", func(t *testing.T) {
-		getter := rsdSecretGetterFunc(func(namespace, name, key string) (string, error) {
-			require.Equal(t, "velero", namespace)
-			require.Equal(t, "backup-passphrases", name)
-			require.Equal(t, "example-bsl", key)
+		ctx := t.Context()
+		store := rsdSecretStoreFunc(func(requestCtx context.Context, selector *corev1api.SecretKeySelector) (string, error) {
+			require.Equal(t, ctx, requestCtx)
+			require.Equal(t, "backup-passphrases", selector.Name)
+			require.Equal(t, "example-bsl", selector.Key)
 			return passphrase, nil
 		})
-		require.NoError(t, VerifyRSDByBSL(location, getter))
+		require.NoError(t, VerifyRSDByBSL(ctx, location, store))
 	})
 
 	t.Run("rejects a descriptor whose format differs from the BSL", func(t *testing.T) {
@@ -152,8 +156,8 @@ func TestVerifyRSDByBSL(t *testing.T) {
 		rsd := invalid.Status.StorageDescriptor
 		rsd.FormatVersion = string(velerov1api.BackupStorageFormat10)
 		rsd.HeaderChecksum = headerChecksum(rsd)
-		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return passphrase, nil })
-		require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), `RSD format version "1.0.0" does not match expected version "2.0.0"`)
+		store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return passphrase, nil })
+		require.ErrorContains(t, VerifyRSDByBSL(t.Context(), invalid, store), `RSD format version "1.0.0" does not match expected version "2.0.0"`)
 	})
 
 	for _, tc := range []struct {
@@ -177,32 +181,32 @@ func TestVerifyRSDByBSL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			invalid := location.DeepCopy()
 			tc.modify(invalid)
-			getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) {
+			store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) {
 				t.Fatal("invalid BSL should be rejected before reading the passphrase")
 				return "", nil
 			})
-			require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), tc.wantErr)
+			require.ErrorContains(t, VerifyRSDByBSL(t.Context(), invalid, store), tc.wantErr)
 		})
 	}
 
 	t.Run("preserves Secret lookup errors", func(t *testing.T) {
 		lookupErr := errors.New("Secret lookup failed")
-		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "", lookupErr })
-		err := VerifyRSDByBSL(location, getter)
+		store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return "", lookupErr })
+		err := VerifyRSDByBSL(t.Context(), location, store)
 		require.ErrorIs(t, err, lookupErr)
 		require.ErrorContains(t, err, "backup-passphrases")
 	})
 
 	t.Run("rejects the wrong passphrase", func(t *testing.T) {
-		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "wrong passphrase", nil })
-		require.ErrorContains(t, VerifyRSDByBSL(location, getter), "error unwrapping BMK")
+		store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return "wrong passphrase", nil })
+		require.ErrorContains(t, VerifyRSDByBSL(t.Context(), location, store), "error unwrapping BMK")
 	})
 
 	t.Run("rejects a corrupt descriptor before unwrapping the BMK", func(t *testing.T) {
 		invalid := location.DeepCopy()
 		invalid.Status.StorageDescriptor.BSLID = "changed-id"
-		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return "wrong passphrase", nil })
-		require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), "RSD header checksum mismatch")
+		store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return "wrong passphrase", nil })
+		require.ErrorContains(t, VerifyRSDByBSL(t.Context(), invalid, store), "RSD header checksum mismatch")
 	})
 
 	t.Run("rejects a changed BSL ID even with a valid checksum", func(t *testing.T) {
@@ -210,8 +214,8 @@ func TestVerifyRSDByBSL(t *testing.T) {
 		rsd := invalid.Status.StorageDescriptor
 		rsd.BSLID = "different-bsl"
 		rsd.HeaderChecksum = headerChecksum(rsd)
-		getter := rsdSecretGetterFunc(func(_, _, _ string) (string, error) { return passphrase, nil })
-		require.ErrorContains(t, VerifyRSDByBSL(invalid, getter), "error unwrapping BMK")
+		store := rsdSecretStoreFunc(func(context.Context, *corev1api.SecretKeySelector) (string, error) { return passphrase, nil })
+		require.ErrorContains(t, VerifyRSDByBSL(t.Context(), invalid, store), "error unwrapping BMK")
 	})
 }
 
