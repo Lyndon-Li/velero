@@ -33,10 +33,12 @@ func TestBackupStoreJSONArtifacts(t *testing.T) {
 		FormatVersion:  string(velerov1api.BackupStorageFormat20),
 		BSLID:          "example-bsl",
 		HeaderChecksum: "example-checksum",
-		Encryption: velerov1api.EncryptionEnvelope{
-			WrappedKey:     "example-wrapped-key",
-			KeyFingerprint: "example-fingerprint",
-			Salt:           "example-salt",
+		Encryption: []velerov1api.EncryptionEnvelope{
+			{
+				WrappedKey:     "example-wrapped-key",
+				KeyFingerprint: "example-fingerprint",
+				Salt:           "example-salt",
+			},
 		},
 	}
 	const descriptorJSON = `{

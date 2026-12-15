@@ -64,10 +64,13 @@ func CreateRSDForBSL(ctx context.Context, location *velerov1api.BackupStorageLoc
 		return nil, errors.Wrap(err, "error creating bmk envelope")
 	}
 
-	rsd.Encryption.KeyFingerprint = envelope.KeyFingerprint
-	rsd.Encryption.Salt = envelope.Salt
-	rsd.Encryption.WrappedKey = envelope.WrappedKey
+	encryption := velerov1api.EncryptionEnvelope{
+		KeyFingerprint: envelope.KeyFingerprint,
+		Salt:           envelope.Salt,
+		WrappedKey:     envelope.WrappedKey,
+	}
 
+	rsd.Encryption = []velerov1api.EncryptionEnvelope{encryption}
 	rsd.HeaderChecksum = headerChecksum(rsd)
 
 	return rsd, nil
@@ -124,9 +127,9 @@ func headerChecksum(rsd *velerov1api.StorageDescriptor) string {
 	for _, field := range []string{
 		rsd.FormatVersion,
 		rsd.BSLID,
-		rsd.Encryption.WrappedKey,
-		rsd.Encryption.KeyFingerprint,
-		rsd.Encryption.Salt,
+		rsd.Encryption[0].WrappedKey,
+		rsd.Encryption[0].KeyFingerprint,
+		rsd.Encryption[0].Salt,
 	} {
 		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
 		digest.Write(length[:])
@@ -141,15 +144,19 @@ func verifyRSD(rsd *velerov1api.StorageDescriptor, passphrase string, expectedFo
 		return errors.Errorf("RSD format version %q does not match expected version %q", rsd.FormatVersion, expectedFormat)
 	}
 
+	if len(rsd.Encryption) != 1 {
+		return errors.Errorf("RSD encryption envelope count (%d) is not expected", len(rsd.Encryption))
+	}
+
 	checksum := headerChecksum(rsd)
 	if checksum != rsd.HeaderChecksum {
 		return errors.New("RSD header checksum mismatch")
 	}
 
 	envelope := encryption.EncryptionEnvelope{
-		WrappedKey:     rsd.Encryption.WrappedKey,
-		KeyFingerprint: rsd.Encryption.KeyFingerprint,
-		Salt:           rsd.Encryption.Salt,
+		WrappedKey:     rsd.Encryption[0].WrappedKey,
+		KeyFingerprint: rsd.Encryption[0].KeyFingerprint,
+		Salt:           rsd.Encryption[0].Salt,
 	}
 
 	return encryption.VerifyBMKEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))

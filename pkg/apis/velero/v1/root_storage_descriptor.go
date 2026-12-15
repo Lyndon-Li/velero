@@ -17,10 +17,10 @@ limitations under the License.
 package v1
 
 type StorageDescriptor struct {
-	FormatVersion  string             `json:"formatVersion"`
-	BSLID          string             `json:"bslID"`
-	HeaderChecksum string             `json:"headerChecksum"`
-	Encryption     EncryptionEnvelope `json:"encryption"`
+	FormatVersion  string               `json:"formatVersion"`
+	BSLID          string               `json:"bslID"`
+	HeaderChecksum string               `json:"headerChecksum"`
+	Encryption     []EncryptionEnvelope `json:"encryption"`
 }
 
 type EncryptionEnvelope struct {

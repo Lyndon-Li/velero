@@ -72,9 +72,9 @@ func TestCreateRSDForBSL(t *testing.T) {
 		require.Equal(t, headerChecksum(rsd), rsd.HeaderChecksum)
 
 		envelope := encryption.EncryptionEnvelope{
-			WrappedKey:     rsd.Encryption.WrappedKey,
-			KeyFingerprint: rsd.Encryption.KeyFingerprint,
-			Salt:           rsd.Encryption.Salt,
+			WrappedKey:     rsd.Encryption[0].WrappedKey,
+			KeyFingerprint: rsd.Encryption[0].KeyFingerprint,
+			Salt:           rsd.Encryption[0].Salt,
 		}
 		bmk, err := encryption.ExtractBMKFromEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))
 		require.NoError(t, err)
@@ -232,12 +232,12 @@ func TestVerifyRSDFromFile(t *testing.T) {
 	require.NoError(t, err)
 
 	corrupt := location.Status.StorageDescriptor.DeepCopy()
-	corrupt.Encryption.WrappedKey += "x"
+	corrupt.Encryption[0].WrappedKey += "x"
 	corruptJSON, err := json.Marshal(corrupt)
 	require.NoError(t, err)
 
 	badFingerprint := location.Status.StorageDescriptor.DeepCopy()
-	badFingerprint.Encryption.KeyFingerprint = "incorrect-fingerprint"
+	badFingerprint.Encryption[0].KeyFingerprint = "incorrect-fingerprint"
 	badFingerprint.HeaderChecksum = headerChecksum(badFingerprint)
 	fingerprintJSON, err := json.Marshal(badFingerprint)
 	require.NoError(t, err)
@@ -283,10 +283,12 @@ func TestRSDHeaderChecksum(t *testing.T) {
 		FormatVersion:  "2.0.0",
 		BSLID:          "example-bsl",
 		HeaderChecksum: "old-checksum",
-		Encryption: velerov1api.EncryptionEnvelope{
-			WrappedKey:     "example-key",
-			KeyFingerprint: "example-fingerprint",
-			Salt:           "example-salt",
+		Encryption: []velerov1api.EncryptionEnvelope{
+			{
+				WrappedKey:     "example-key",
+				KeyFingerprint: "example-fingerprint",
+				Salt:           "example-salt",
+			},
 		},
 	}
 	require.Equal(t, "sha256:82245d82b7f68b0e101d680d801622480c1dae5072d290ac5deb257c734947d3", headerChecksum(rsd))
