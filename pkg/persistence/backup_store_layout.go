@@ -319,3 +319,11 @@ func (l *BackupStoreLayout) isPublicObject(key string) bool {
 
 	return false
 }
+
+func (l *BackupStoreLayout) isRSDObject(key string) bool {
+	if strings.HasSuffix(key, "velero-storage.json") {
+		return true
+	}
+
+	return false
+}

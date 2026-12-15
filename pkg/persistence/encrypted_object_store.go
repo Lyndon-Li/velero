@@ -175,6 +175,10 @@ func (o *encryptedObjectStore) CreateSignedURL(bucket, key string, ttl time.Dura
 }
 
 func (o *encryptedObjectStore) isObjectEncrypted(key string) bool {
+	if o.layout.isRSDObject(key) {
+		return false
+	}
+
 	if !o.layout.isAuxiliaryObject(key) {
 		return true
 	}
