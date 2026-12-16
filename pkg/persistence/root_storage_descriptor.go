@@ -118,6 +118,7 @@ func CreateDEKRepoForBSL(ctx context.Context, location *velerov1api.BackupStorag
 	if err != nil {
 		return nil, errors.Wrap(err, "error extracting bmk")
 	}
+	defer clear(bmk)
 
 	return encryption.CreateDekResource(bmk, location.Status.StorageDescriptor.BSLID)
 }
