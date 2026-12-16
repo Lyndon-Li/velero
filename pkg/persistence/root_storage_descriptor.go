@@ -32,10 +32,6 @@ import (
 	"github.com/velero-io/velero/pkg/encryption"
 )
 
-const (
-	BackupStoreCompression = "zstd"
-)
-
 func CreateRSDForBSL(ctx context.Context, location *velerov1api.BackupStorageLocation, secretStore credentials.SecretStore) (*velerov1api.StorageDescriptor, error) {
 	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
 		return nil, errors.Errorf("RSD is not support by backup storage format %s", location.Spec.StorageFormat)
@@ -77,20 +73,8 @@ func CreateRSDForBSL(ctx context.Context, location *velerov1api.BackupStorageLoc
 }
 
 func VerifyRSDByBSL(ctx context.Context, location *velerov1api.BackupStorageLocation, secretStore credentials.SecretStore) error {
-	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
-		return errors.Errorf("RSD is not support by backup storage format %s", location.Spec.StorageFormat)
-	}
-
-	if location.Spec.Encryption == nil {
-		return errors.New("encryption configurations are empty")
-	}
-
-	if location.Spec.Encryption.SecretName == "" {
-		return errors.New("encryption secret name is empty")
-	}
-
-	if location.Status.StorageDescriptor == nil {
-		return errors.New("RSD is empty")
+	if err := verifyBSLEncryption(location); err != nil {
+		return err
 	}
 
 	passphrase, err := secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
@@ -99,6 +83,43 @@ func VerifyRSDByBSL(ctx context.Context, location *velerov1api.BackupStorageLoca
 	}
 
 	return verifyRSD(location.Status.StorageDescriptor, passphrase, location.Spec.StorageFormat)
+}
+
+func CreateDEKResourceForBSL(ctx context.Context, location *velerov1api.BackupStorageLocation, secretStore credentials.SecretStore) ([]byte, error) {
+	if err := verifyBSLEncryption(location); err != nil {
+		return nil, err
+	}
+
+	passphrase, err := secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
+	if err != nil {
+		return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
+	}
+
+	bmk, err := extractBMKFromRSD(location.Status.StorageDescriptor, passphrase, location.Spec.StorageFormat)
+	if err != nil {
+		return nil, errors.Wrap(err, "error extracting bmk")
+	}
+	defer clear(bmk)
+
+	return encryption.CreateDekResource(bmk, location.Status.StorageDescriptor.BSLID)
+}
+
+func CreateDEKRepoForBSL(ctx context.Context, location *velerov1api.BackupStorageLocation, secretStore credentials.SecretStore) ([]byte, error) {
+	if err := verifyBSLEncryption(location); err != nil {
+		return nil, err
+	}
+
+	passphrase, err := secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
+	if err != nil {
+		return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
+	}
+
+	bmk, err := extractBMKFromRSD(location.Status.StorageDescriptor, passphrase, location.Spec.StorageFormat)
+	if err != nil {
+		return nil, errors.Wrap(err, "error extracting bmk")
+	}
+
+	return encryption.CreateDekResource(bmk, location.Status.StorageDescriptor.BSLID)
 }
 
 func VerifyRSDFromFile(rsdFile string, passphraseFile string) error {
@@ -120,6 +141,26 @@ func VerifyRSDFromFile(rsdFile string, passphraseFile string) error {
 	return verifyRSD(&rsd, string(passphrase), velerov1api.BackupStorageFormat20)
 }
 
+func verifyBSLEncryption(location *velerov1api.BackupStorageLocation) error {
+	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
+		return errors.Errorf("RSD is not support by backup storage format %s", location.Spec.StorageFormat)
+	}
+
+	if location.Spec.Encryption == nil {
+		return errors.New("encryption configurations are empty")
+	}
+
+	if location.Spec.Encryption.SecretName == "" {
+		return errors.New("encryption secret name is empty")
+	}
+
+	if location.Status.StorageDescriptor == nil {
+		return errors.New("RSD is empty")
+	}
+
+	return nil
+}
+
 func headerChecksum(rsd *velerov1api.StorageDescriptor) string {
 	digest := sha256.New()
 
@@ -139,7 +180,7 @@ func headerChecksum(rsd *velerov1api.StorageDescriptor) string {
 	return fmt.Sprintf("sha256:%x", digest.Sum(nil))
 }
 
-func verifyRSD(rsd *velerov1api.StorageDescriptor, passphrase string, expectedFormat velerov1api.StorageFormat) error {
+func verifyRSDSpec(rsd *velerov1api.StorageDescriptor, expectedFormat velerov1api.StorageFormat) error {
 	if velerov1api.StorageFormat(rsd.FormatVersion) != expectedFormat {
 		return errors.Errorf("RSD format version %q does not match expected version %q", rsd.FormatVersion, expectedFormat)
 	}
@@ -153,6 +194,14 @@ func verifyRSD(rsd *velerov1api.StorageDescriptor, passphrase string, expectedFo
 		return errors.New("RSD header checksum mismatch")
 	}
 
+	return nil
+}
+
+func verifyRSD(rsd *velerov1api.StorageDescriptor, passphrase string, expectedFormat velerov1api.StorageFormat) error {
+	if err := verifyRSDSpec(rsd, expectedFormat); err != nil {
+		return err
+	}
+
 	envelope := encryption.EncryptionEnvelope{
 		WrappedKey:     rsd.Encryption[0].WrappedKey,
 		KeyFingerprint: rsd.Encryption[0].KeyFingerprint,
@@ -160,4 +209,18 @@ func verifyRSD(rsd *velerov1api.StorageDescriptor, passphrase string, expectedFo
 	}
 
 	return encryption.VerifyBMKEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))
+}
+
+func extractBMKFromRSD(rsd *velerov1api.StorageDescriptor, passphrase string, expectedFormat velerov1api.StorageFormat) ([]byte, error) {
+	if err := verifyRSDSpec(rsd, expectedFormat); err != nil {
+		return nil, err
+	}
+
+	envelope := encryption.EncryptionEnvelope{
+		WrappedKey:     rsd.Encryption[0].WrappedKey,
+		KeyFingerprint: rsd.Encryption[0].KeyFingerprint,
+		Salt:           rsd.Encryption[0].Salt,
+	}
+
+	return encryption.ExtractBMKFromEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))
 }
