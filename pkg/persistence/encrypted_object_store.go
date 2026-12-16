@@ -30,21 +30,21 @@ import (
 )
 
 type encryptedObjectStore struct {
-	config     map[string]string
-	backend    velero.ObjectStore
-	layout     *BackupStoreLayout
-	passphrase string
-	logger     logrus.FieldLogger
+	config  map[string]string
+	backend velero.ObjectStore
+	layout  *BackupStoreLayout
+	dek     []byte
+	logger  logrus.FieldLogger
 
 	newEncryption func(encryption.EncryptionContext) (encryption.StreamEncryption, error)
 }
 
-func newEncryptedObjectStore(backend velero.ObjectStore, layout *BackupStoreLayout, passphrase string, logger logrus.FieldLogger) *encryptedObjectStore {
+func newEncryptedObjectStore(backend velero.ObjectStore, layout *BackupStoreLayout, dek []byte, logger logrus.FieldLogger) *encryptedObjectStore {
 	o := &encryptedObjectStore{
 		backend:       backend,
 		layout:        layout,
 		logger:        logger,
-		passphrase:    passphrase,
+		dek:           dek,
 		newEncryption: encryption.NewStreamEncryption,
 	}
 
@@ -61,7 +61,7 @@ func (o *encryptedObjectStore) PutObject(bucket, key string, body io.Reader) err
 	}
 
 	encryption, err := o.newEncryption(encryption.EncryptionContext{
-		Key: []byte(o.passphrase),
+		Key: o.dek,
 		AAD: encryption.CreateFileEncryptionAAD(o.layout.getShortKey(key)),
 	})
 	if err != nil {
@@ -99,7 +99,7 @@ func (o *encryptedObjectStore) GetObject(bucket, key string) (io.ReadCloser, err
 
 	obj = &closeOnceReadCloser{ReadCloser: obj}
 	encryption, err := o.newEncryption(encryption.EncryptionContext{
-		Key: []byte(o.passphrase),
+		Key: o.dek,
 		AAD: encryption.CreateFileEncryptionAAD(o.layout.getShortKey(key)),
 	})
 	if err != nil {
