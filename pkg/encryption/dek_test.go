@@ -24,7 +24,7 @@ import (
 
 func TestCreateDekRejectsInvalidBMK(t *testing.T) {
 	for _, bmk := range [][]byte{nil, make([]byte, 31), make([]byte, 33)} {
-		key, err := CreateDekResource(bmk, "bsl", "backup")
+		key, err := CreateDekResource(bmk, "bsl")
 		require.ErrorContains(t, err, "invalid BMK length")
 		require.Nil(t, key)
 
@@ -36,7 +36,7 @@ func TestCreateDekRejectsInvalidBMK(t *testing.T) {
 
 func TestCreateDekSeparatesPurposes(t *testing.T) {
 	bmk := bytes.Repeat([]byte{0x42}, 32)
-	resource, err := CreateDekResource(bmk, "bsl", "name")
+	resource, err := CreateDekResource(bmk, "bsl")
 	require.NoError(t, err)
 	require.Len(t, resource, 32)
 

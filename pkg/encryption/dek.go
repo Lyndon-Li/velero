@@ -27,8 +27,8 @@ const (
 	bmkLength      = 32
 )
 
-func CreateDekResource(bmk []byte, bslID string, backupName string) ([]byte, error) {
-	return createDEK(bmk, bslID, "resource", backupName)
+func CreateDekResource(bmk []byte, bslID string) ([]byte, error) {
+	return createDEK(bmk, bslID, "resource", "")
 }
 
 func CreateDekRepo(bmk []byte, bslID string, repoID string) ([]byte, error) {
