@@ -36,7 +36,6 @@ import (
 	"github.com/velero-io/velero/internal/credentials"
 	"github.com/velero-io/velero/internal/volume"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
-	"github.com/velero-io/velero/pkg/builder"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/plugin/velero"
 	"github.com/velero-io/velero/pkg/util"
@@ -92,6 +91,12 @@ type BackupStore interface {
 	GetDownloadURL(target velerov1api.DownloadTarget) (string, error)
 }
 
+type EncryptedBackupStore interface {
+	InitEncryption() (*velerov1api.StorageDescriptor, error)
+	Verify() error
+	ToBackupStore(ctx context.Context) (BackupStore, error)
+}
+
 // DownloadURLTTL is how long a download URL is valid for.
 const DownloadURLTTL = 10 * time.Minute
 const maxDecompressedSize = 1024 * 1024 * 1024 // 1 GB
@@ -100,6 +105,13 @@ type backupStore struct {
 	objectStore velero.ObjectStore
 	bucket      string
 	layout      *BackupStoreLayout
+	logger      logrus.FieldLogger
+}
+
+type encryptedBackupStore struct {
+	location    *velerov1api.BackupStorageLocation
+	backupStore *backupStore
+	secretStore credentials.SecretStore
 	logger      logrus.FieldLogger
 }
 
@@ -113,6 +125,7 @@ type ObjectStoreGetter interface {
 // given BackupStorageLocation and ObjectStore.
 type BackupStoreGetter interface {
 	Get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error)
+	GetEncryptedBackupStore(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (EncryptedBackupStore, error)
 }
 
 type backupStoreGetter struct {
@@ -129,6 +142,65 @@ func NewBackupStoreGetter(fileStore credentials.FileStore, secretStore credentia
 }
 
 func (b *backupStoreGetter) Get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error) {
+	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat10 && location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
+		return nil, errors.Errorf("invalid storage format %s", location.Spec.StorageFormat)
+	}
+
+	if b.secretStore == nil {
+		return nil, errors.New("no secret getter for passphrase")
+	}
+
+	store, err := b.get(ctx, location, objectStoreGetter, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	if location.Spec.StorageFormat == velerov1api.BackupStorageFormat20 {
+		if location.Spec.Encryption == nil {
+			return nil, errors.New("encryption configuration is empty for 2.0 BSL")
+		}
+
+		if location.Spec.Encryption.SecretName == "" {
+			return nil, errors.New("encryption secret is empty for 2.0 BSL")
+		}
+
+		dek, err := CreateDEKResourceForBSL(ctx, location, b.secretStore)
+		if err != nil {
+			return nil, errors.Wrap(err, "error creating dek-resource")
+		}
+
+		store.objectStore = newEncryptedObjectStore(store.objectStore, store.layout, dek, logger)
+	}
+
+	return store, nil
+}
+
+func (b *backupStoreGetter) GetEncryptedBackupStore(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (EncryptedBackupStore, error) {
+	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
+		return nil, errors.Errorf("encryption is not supported for storage format %s", location.Spec.StorageFormat)
+	}
+
+	if location.Spec.Encryption == nil {
+		return nil, errors.New("encryption configuration is empty for 2.0 BSL")
+	}
+
+	if location.Spec.Encryption.SecretName == "" {
+		return nil, errors.New("encryption secret is empty for 2.0 BSL")
+	}
+
+	store, err := b.get(ctx, location, objectStoreGetter, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	return &encryptedBackupStore{
+		location:    location,
+		backupStore: store,
+		secretStore: b.secretStore,
+	}, nil
+}
+
+func (b *backupStoreGetter) get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (*backupStore, error) {
 	if location.Spec.ObjectStorage == nil {
 		return nil, errors.New("backup storage location does not use object storage")
 	}
@@ -200,7 +272,7 @@ func (b *backupStoreGetter) Get(ctx context.Context, location *velerov1api.Backu
 		"prefix": prefix,
 	}))
 
-	objectStore, err := newObjectStoreOnBSLFormat(ctx, location, objectStoreGetter, layout, b.secretStore, log)
+	objectStore, err := objectStoreGetter.GetObjectStore(location.Spec.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -217,37 +289,26 @@ func (b *backupStoreGetter) Get(ctx context.Context, location *velerov1api.Backu
 	}, nil
 }
 
-func newObjectStoreOnBSLFormat(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, layout *BackupStoreLayout, storageSecret credentials.SecretStore, logger logrus.FieldLogger) (velero.ObjectStore, error) {
-	store, err := objectStoreGetter.GetObjectStore(location.Spec.Provider)
+func (e *encryptedBackupStore) InitEncryption() (*velerov1api.StorageDescriptor, error) {
+
+}
+
+func (e *encryptedBackupStore) Verify() error {
+
+}
+
+func (e *encryptedBackupStore) ToBackupStore(ctx context.Context) (BackupStore, error) {
+	dek, err := CreateDEKResourceForBSL(ctx, e.location, e.secretStore)
 	if err != nil {
-		return nil, errors.Wrapf(err, "error getting object store for provider %s", location.Spec.Provider)
+		return nil, errors.Wrap(err, "error creating dek-resource")
 	}
 
-	switch location.Spec.StorageFormat {
-	case velerov1api.BackupStorageFormat10:
-		return store, nil
-	case velerov1api.BackupStorageFormat20:
-		if location.Spec.Encryption == nil {
-			return nil, errors.New("encryption configuration is empty for 2.0 BSL")
-		}
-
-		if location.Spec.Encryption.SecretName == "" {
-			return nil, errors.New("encryption secret is empty for 2.0 BSL")
-		}
-
-		if storageSecret == nil {
-			return nil, errors.New("no secret getter for passphrase")
-		}
-
-		passphrase, err := storageSecret.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
-		if err != nil {
-			return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
-		}
-
-		return newEncryptedObjectStore(store, layout, passphrase, logger), nil
-	default:
-		return nil, errors.Errorf("unsupported format %s", location.Spec.StorageFormat)
-	}
+	return &backupStore{
+		objectStore: newEncryptedObjectStore(e.backupStore.objectStore, e.backupStore.layout, dek, e.backupStore.logger),
+		bucket:      e.backupStore.bucket,
+		layout:      e.backupStore.layout,
+		logger:      e.backupStore.logger,
+	}, nil
 }
 
 func (s *backupStore) IsValid() error {
