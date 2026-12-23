@@ -36,6 +36,7 @@ import (
 	"github.com/velero-io/velero/internal/credentials"
 	"github.com/velero-io/velero/internal/volume"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/builder"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/plugin/velero"
 	"github.com/velero-io/velero/pkg/util"
@@ -45,12 +46,7 @@ import (
 // BackupStore defines operations for creating, retrieving, and deleting
 // Velero backup and restore data in/from a persistent backup store.
 type BackupStore interface {
-	IsValid() error
-
 	ListBackups() ([]string, error)
-
-	PutStorageDescriptor(descriptor velerov1api.StorageDescriptor) error
-	GetStorageDescriptor() (*velerov1api.StorageDescriptor, error)
 
 	PutBackup(info BackupInfo) error
 	PutBackupMetadata(backup string, backupMetadata io.Reader) error
@@ -91,10 +87,8 @@ type BackupStore interface {
 	GetDownloadURL(target velerov1api.DownloadTarget) (string, error)
 }
 
-type EncryptedBackupStore interface {
-	InitEncryption() (*velerov1api.StorageDescriptor, error)
-	Verify() error
-	ToBackupStore(ctx context.Context) (BackupStore, error)
+type BackupStoreValidator interface {
+	Validate(ctx context.Context) error
 }
 
 // DownloadURLTTL is how long a download URL is valid for.
@@ -125,7 +119,7 @@ type ObjectStoreGetter interface {
 // given BackupStorageLocation and ObjectStore.
 type BackupStoreGetter interface {
 	Get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error)
-	GetEncryptedBackupStore(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (EncryptedBackupStore, error)
+	GetValidator(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStoreValidator, error)
 }
 
 type backupStoreGetter struct {
@@ -164,7 +158,17 @@ func (b *backupStoreGetter) Get(ctx context.Context, location *velerov1api.Backu
 			return nil, errors.New("encryption secret is empty for 2.0 BSL")
 		}
 
-		dek, err := CreateDEKResourceForBSL(ctx, location, b.secretStore)
+		passphrase, err := b.secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
+		if err != nil {
+			return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
+		}
+
+		rsd, err := getJSON[StorageDescriptor](store, store.layout.getRootDescriptorKey())
+		if err != nil {
+			return nil, errors.Wrap(err, "error getting RSD from backup storage")
+		}
+
+		dek, err := CreateDEKResourceForRSD(rsd, passphrase, string(location.Spec.StorageFormat))
 		if err != nil {
 			return nil, errors.Wrap(err, "error creating dek-resource")
 		}
@@ -175,29 +179,24 @@ func (b *backupStoreGetter) Get(ctx context.Context, location *velerov1api.Backu
 	return store, nil
 }
 
-func (b *backupStoreGetter) GetEncryptedBackupStore(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (EncryptedBackupStore, error) {
-	if location.Spec.StorageFormat != velerov1api.BackupStorageFormat20 {
-		return nil, errors.Errorf("encryption is not supported for storage format %s", location.Spec.StorageFormat)
-	}
-
-	if location.Spec.Encryption == nil {
-		return nil, errors.New("encryption configuration is empty for 2.0 BSL")
-	}
-
-	if location.Spec.Encryption.SecretName == "" {
-		return nil, errors.New("encryption secret is empty for 2.0 BSL")
-	}
-
+func (b *backupStoreGetter) GetValidator(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStoreValidator, error) {
 	store, err := b.get(ctx, location, objectStoreGetter, logger)
 	if err != nil {
 		return nil, err
 	}
 
-	return &encryptedBackupStore{
-		location:    location,
-		backupStore: store,
-		secretStore: b.secretStore,
-	}, nil
+	switch location.Spec.StorageFormat {
+	case velerov1api.BackupStorageFormat10:
+		return store, nil
+	case velerov1api.BackupStorageFormat20:
+		return &encryptedBackupStore{
+			location:    location,
+			backupStore: store,
+			secretStore: b.secretStore,
+		}, nil
+	default:
+		return nil, errors.Errorf("invalid storage format %s", location.Spec.StorageFormat)
+	}
 }
 
 func (b *backupStoreGetter) get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (*backupStore, error) {
@@ -289,29 +288,55 @@ func (b *backupStoreGetter) get(ctx context.Context, location *velerov1api.Backu
 	}, nil
 }
 
-func (e *encryptedBackupStore) InitEncryption() (*velerov1api.StorageDescriptor, error) {
-
-}
-
-func (e *encryptedBackupStore) Verify() error {
-
-}
-
-func (e *encryptedBackupStore) ToBackupStore(ctx context.Context) (BackupStore, error) {
-	dek, err := CreateDEKResourceForBSL(ctx, e.location, e.secretStore)
-	if err != nil {
-		return nil, errors.Wrap(err, "error creating dek-resource")
+func (e *encryptedBackupStore) Validate(ctx context.Context) error {
+	if e.backupStore == nil {
+		return errors.New("backup store is not initialized")
 	}
 
-	return &backupStore{
-		objectStore: newEncryptedObjectStore(e.backupStore.objectStore, e.backupStore.layout, dek, e.backupStore.logger),
-		bucket:      e.backupStore.bucket,
-		layout:      e.backupStore.layout,
-		logger:      e.backupStore.logger,
-	}, nil
+	if err := e.backupStore.Validate(ctx); err != nil {
+		return err
+	}
+
+	if e.secretStore == nil {
+		return errors.New("secret store is not initialized")
+	}
+
+	if e.location.Spec.Encryption == nil {
+		return errors.New("encryption configuration in BSL is not valid")
+	}
+
+	passphrase, err := e.secretStore.Get(ctx, builder.ForSecretKeySelector(e.location.Spec.Encryption.SecretName, e.location.Name).Result())
+	if err != nil {
+		return errors.Wrapf(err, "error getting passphrase from secret %s", e.location.Spec.Encryption.SecretName)
+	}
+
+	exists, err := e.backupStore.objectStore.ObjectExists(e.backupStore.bucket, e.backupStore.layout.getRootDescriptorKey())
+	if err != nil {
+		return errors.Wrap(err, "error checking RSD in backup storage")
+	}
+
+	var rsd *StorageDescriptor
+
+	if exists {
+		rsd, err = getJSON[StorageDescriptor](e.backupStore, e.backupStore.layout.getRootDescriptorKey())
+		if err != nil {
+			return errors.Wrap(err, "error getting RSD from backup storage")
+		}
+	} else {
+		rsd, err = CreateRSD(string(e.location.Spec.StorageFormat), passphrase)
+		if err != nil {
+			return errors.Wrap(err, "error creating RSD in backup storage")
+		}
+	}
+
+	if err := VerifyRSD(rsd, passphrase, string(e.location.Spec.StorageFormat)); err != nil {
+		return errors.Wrap(err, "error verifiying RSD in backup storage")
+	}
+
+	return nil
 }
 
-func (s *backupStore) IsValid() error {
+func (s *backupStore) Validate(_ context.Context) error {
 	dirs, err := s.objectStore.ListCommonPrefixes(s.bucket, s.layout.rootPrefix, "/")
 	if err != nil {
 		return errors.WithStack(err)
@@ -360,7 +385,7 @@ func (s *backupStore) ListBackups() ([]string, error) {
 	return output, nil
 }
 
-func (s *backupStore) PutStorageDescriptor(descriptor velerov1api.StorageDescriptor) error {
+func (s *backupStore) PutStorageDescriptor(descriptor StorageDescriptor) error {
 	key := s.layout.getRootDescriptorKey()
 	if key == "" {
 		return errors.Errorf("storage descriptor is not supported for backup store format %q", s.layout.formatVersion)
@@ -372,8 +397,8 @@ func (s *backupStore) PutStorageDescriptor(descriptor velerov1api.StorageDescrip
 	return s.objectStore.PutObject(s.bucket, key, bytes.NewReader(data))
 }
 
-func (s *backupStore) GetStorageDescriptor() (*velerov1api.StorageDescriptor, error) {
-	return getJSON[velerov1api.StorageDescriptor](s, s.layout.getRootDescriptorKey())
+func (s *backupStore) getStorageDescriptor() (*StorageDescriptor, error) {
+	return getJSON[StorageDescriptor](s, s.layout.getRootDescriptorKey())
 }
 
 func (s *backupStore) PutBackup(info BackupInfo) error {

@@ -124,10 +124,6 @@ type BackupStorageLocationStatus struct {
 	// will be removed entirely as of v2.0.
 	// +optional
 	AccessMode BackupStorageLocationAccessMode `json:"accessMode,omitempty"`
-
-	// StorageDescriptor records the in-cluster clone of the root storage descriptor.
-	// +optional
-	StorageDescriptor *StorageDescriptor `json:"storageDescriptor,omitempty"`
 }
 
 // TODO(2.0) After converting all resources to use the runtime-controller client,
