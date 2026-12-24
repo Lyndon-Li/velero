@@ -238,18 +238,13 @@ func (b *backupStoreGetter) getRaw(ctx context.Context, location *velerov1api.Ba
 		return nil, err
 	}
 
-	secretName := ""
-	if location.Spec.Encryption != nil {
-		secretName = location.Spec.Encryption.SecretName
-	}
-
 	return &backupStore{
 		objectStore:   objectStore,
 		locationName:  location.Name,
 		storageFormat: string(location.Spec.StorageFormat),
 		bucket:        bucket,
 		layout:        layout,
-		secretName:    secretName,
+		secretName:    location.Spec.Encryption.SecretName,
 		secretStore:   b.secretStore,
 		logger:        log,
 	}, nil
@@ -262,10 +257,6 @@ func (b *backupStoreGetter) getCompound(ctx context.Context, location *velerov1a
 	}
 
 	if location.Spec.StorageFormat == velerov1api.BackupStorageFormat20 {
-		if location.Spec.Encryption == nil {
-			return nil, errors.New("encryption configuration is empty for 2.0 BSL")
-		}
-
 		if location.Spec.Encryption.SecretName == "" {
 			return nil, errors.New("encryption secret is empty for 2.0 BSL")
 		}
