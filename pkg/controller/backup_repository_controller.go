@@ -184,6 +184,24 @@ func (r *BackupRepoReconciler) needInvalidBackupRepo(oldObj client.Object, newOb
 
 	logger := r.logger.WithField("BSL", newBSL.Name)
 
+	if oldBSL.Status.Phase != newBSL.Status.Phase {
+		logger.WithFields(logrus.Fields{
+			"old phase": oldBSL.Status.Phase,
+			"new phase": newBSL.Status.Phase,
+		}).Info("BSL's phase has changed, invalid backup repositories")
+
+		return true
+	}
+
+	if oldBSL.Spec.Encryption != newBSL.Spec.Encryption {
+		logger.WithFields(logrus.Fields{
+			"old encryption": oldBSL.Spec.Encryption,
+			"new encryption": newBSL.Spec.Encryption,
+		}).Info("BSL's encryption has changed, invalid backup repositories")
+
+		return true
+	}
+
 	if oldStorage.Bucket != newStorage.Bucket {
 		logger.WithFields(logrus.Fields{
 			"old bucket": oldStorage.Bucket,
@@ -247,6 +265,11 @@ func (r *BackupRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if bslErr != nil {
 		log.WithError(bslErr).Error("Fail to get BSL for BackupRepository. Skip reconciling.")
 		return ctrl.Result{}, nil
+	}
+
+	if err := r.mayRefreshRepoCredentials(backupRepo); err != nil {
+		log.WithError(err).Errorf("Failed to refresh credentials for repo %s", backupRepo.Name)
+		return ctrl.Result{}, errors.WithStack(err)
 	}
 
 	if backupRepo.Status.Phase == "" || backupRepo.Status.Phase == velerov1api.BackupRepositoryPhaseNew {
