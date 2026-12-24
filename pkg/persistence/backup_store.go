@@ -91,22 +91,23 @@ type BackupStoreValidator interface {
 	Validate(ctx context.Context) error
 }
 
+type BackupRepoStore interface {
+	GetRepoCredential(ctx context.Context, repoKey string) ([]byte, error)
+}
+
 // DownloadURLTTL is how long a download URL is valid for.
 const DownloadURLTTL = 10 * time.Minute
 const maxDecompressedSize = 1024 * 1024 * 1024 // 1 GB
 
 type backupStore struct {
-	objectStore velero.ObjectStore
-	bucket      string
-	layout      *BackupStoreLayout
-	logger      logrus.FieldLogger
-}
-
-type encryptedBackupStore struct {
-	location    *velerov1api.BackupStorageLocation
-	backupStore *backupStore
-	secretStore credentials.SecretStore
-	logger      logrus.FieldLogger
+	objectStore   velero.ObjectStore
+	locationName  string
+	storageFormat string
+	bucket        string
+	layout        *BackupStoreLayout
+	secretName    string
+	secretStore   credentials.SecretStore
+	logger        logrus.FieldLogger
 }
 
 // ObjectStoreGetter is a type that can get a velero.ObjectStore
@@ -120,6 +121,7 @@ type ObjectStoreGetter interface {
 type BackupStoreGetter interface {
 	Get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStore, error)
 	GetValidator(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStoreValidator, error)
+	GetRepoStore(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupRepoStore, error)
 }
 
 type backupStoreGetter struct {
@@ -144,62 +146,18 @@ func (b *backupStoreGetter) Get(ctx context.Context, location *velerov1api.Backu
 		return nil, errors.New("no secret getter for passphrase")
 	}
 
-	store, err := b.get(ctx, location, objectStoreGetter, logger)
-	if err != nil {
-		return nil, err
-	}
-
-	if location.Spec.StorageFormat == velerov1api.BackupStorageFormat20 {
-		if location.Spec.Encryption == nil {
-			return nil, errors.New("encryption configuration is empty for 2.0 BSL")
-		}
-
-		if location.Spec.Encryption.SecretName == "" {
-			return nil, errors.New("encryption secret is empty for 2.0 BSL")
-		}
-
-		passphrase, err := b.secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
-		if err != nil {
-			return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
-		}
-
-		rsd, err := getJSON[StorageDescriptor](store, store.layout.getRootDescriptorKey())
-		if err != nil {
-			return nil, errors.Wrap(err, "error getting RSD from backup storage")
-		}
-
-		dek, err := CreateDEKResourceForRSD(rsd, passphrase, string(location.Spec.StorageFormat))
-		if err != nil {
-			return nil, errors.Wrap(err, "error creating dek-resource")
-		}
-
-		store.objectStore = newEncryptedObjectStore(store.objectStore, store.layout, dek, logger)
-	}
-
-	return store, nil
+	return b.getCompound(ctx, location, objectStoreGetter, logger)
 }
 
 func (b *backupStoreGetter) GetValidator(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupStoreValidator, error) {
-	store, err := b.get(ctx, location, objectStoreGetter, logger)
-	if err != nil {
-		return nil, err
-	}
-
-	switch location.Spec.StorageFormat {
-	case velerov1api.BackupStorageFormat10:
-		return store, nil
-	case velerov1api.BackupStorageFormat20:
-		return &encryptedBackupStore{
-			location:    location,
-			backupStore: store,
-			secretStore: b.secretStore,
-		}, nil
-	default:
-		return nil, errors.Errorf("invalid storage format %s", location.Spec.StorageFormat)
-	}
+	return b.getRaw(ctx, location, objectStoreGetter, logger)
 }
 
-func (b *backupStoreGetter) get(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (*backupStore, error) {
+func (b *backupStoreGetter) GetRepoStore(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (BackupRepoStore, error) {
+	return b.getRaw(ctx, location, objectStoreGetter, logger)
+}
+
+func (b *backupStoreGetter) getRaw(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (*backupStore, error) {
 	if location.Spec.ObjectStorage == nil {
 		return nil, errors.New("backup storage location does not use object storage")
 	}
@@ -280,37 +238,78 @@ func (b *backupStoreGetter) get(ctx context.Context, location *velerov1api.Backu
 		return nil, err
 	}
 
+	secretName := ""
+	if location.Spec.Encryption != nil {
+		secretName = location.Spec.Encryption.SecretName
+	}
+
 	return &backupStore{
-		objectStore: objectStore,
-		bucket:      bucket,
-		layout:      layout,
-		logger:      log,
+		objectStore:   objectStore,
+		locationName:  location.Name,
+		storageFormat: string(location.Spec.StorageFormat),
+		bucket:        bucket,
+		layout:        layout,
+		secretName:    secretName,
+		secretStore:   b.secretStore,
+		logger:        log,
 	}, nil
 }
 
-func (e *encryptedBackupStore) Validate(ctx context.Context) error {
-	if e.backupStore == nil {
-		return errors.New("backup store is not initialized")
+func (b *backupStoreGetter) getCompound(ctx context.Context, location *velerov1api.BackupStorageLocation, objectStoreGetter ObjectStoreGetter, logger logrus.FieldLogger) (*backupStore, error) {
+	store, err := b.getRaw(ctx, location, objectStoreGetter, logger)
+	if err != nil {
+		return nil, err
 	}
 
-	if err := e.backupStore.Validate(ctx); err != nil {
+	if location.Spec.StorageFormat == velerov1api.BackupStorageFormat20 {
+		if location.Spec.Encryption == nil {
+			return nil, errors.New("encryption configuration is empty for 2.0 BSL")
+		}
+
+		if location.Spec.Encryption.SecretName == "" {
+			return nil, errors.New("encryption secret is empty for 2.0 BSL")
+		}
+
+		passphrase, err := b.secretStore.Get(ctx, builder.ForSecretKeySelector(location.Spec.Encryption.SecretName, location.Name).Result())
+		if err != nil {
+			return nil, errors.Wrapf(err, "error getting passphrase from secret %s", location.Spec.Encryption.SecretName)
+		}
+
+		rsd, err := getJSON[StorageDescriptor](store, store.layout.getRootDescriptorKey())
+		if err != nil {
+			return nil, errors.Wrap(err, "error getting RSD from backup storage")
+		}
+
+		dek, err := CreateDEKResourceForRSD(rsd, passphrase, string(location.Spec.StorageFormat))
+		if err != nil {
+			return nil, errors.Wrap(err, "error creating dek-resource")
+		}
+
+		store.objectStore = newEncryptedObjectStore(store.objectStore, store.layout, dek, logger)
+	}
+
+	return store, nil
+}
+
+func (s *backupStore) Validate(ctx context.Context) error {
+	if err := s.validateRaw(); err != nil {
 		return err
 	}
 
-	if e.secretStore == nil {
-		return errors.New("secret store is not initialized")
+	if s.storageFormat == string(velerov1api.BackupStorageFormat10) {
+		return nil
 	}
 
-	if e.location.Spec.Encryption == nil {
-		return errors.New("encryption configuration in BSL is not valid")
+	if s.secretName == "" {
+		return errors.New("invalid secret for encryption store")
 	}
 
-	passphrase, err := e.secretStore.Get(ctx, builder.ForSecretKeySelector(e.location.Spec.Encryption.SecretName, e.location.Name).Result())
+	passphrase, err := s.secretStore.Get(ctx, builder.ForSecretKeySelector(s.secretName, s.locationName).Result())
 	if err != nil {
-		return errors.Wrapf(err, "error getting passphrase from secret %s", e.location.Spec.Encryption.SecretName)
+		return errors.Wrapf(err, "error getting passphrase from secret %s", s.secretName)
 	}
 
-	exists, err := e.backupStore.objectStore.ObjectExists(e.backupStore.bucket, e.backupStore.layout.getRootDescriptorKey())
+	exists, err := s.objectStore.ObjectExists(s.bucket, s.layout.getRootDescriptorKey())
 	if err != nil {
 		return errors.Wrap(err, "error checking RSD in backup storage")
 	}
@@ -318,25 +317,25 @@ func (e *encryptedBackupStore) Validate(ctx context.Context) error {
 	var rsd *StorageDescriptor
 
 	if exists {
-		rsd, err = getJSON[StorageDescriptor](e.backupStore, e.backupStore.layout.getRootDescriptorKey())
+		rsd, err = getJSON[StorageDescriptor](s, s.layout.getRootDescriptorKey())
 		if err != nil {
 			return errors.Wrap(err, "error getting RSD from backup storage")
 		}
 	} else {
-		rsd, err = CreateRSD(string(e.location.Spec.StorageFormat), passphrase)
+		rsd, err = CreateRSD(s.storageFormat, passphrase)
 		if err != nil {
 			return errors.Wrap(err, "error creating RSD in backup storage")
 		}
 	}
 
-	if err := VerifyRSD(rsd, passphrase, string(e.location.Spec.StorageFormat)); err != nil {
+	if err := VerifyRSD(rsd, passphrase, s.storageFormat); err != nil {
 		return errors.Wrap(err, "error verifiying RSD in backup storage")
 	}
 
 	return nil
 }
 
-func (s *backupStore) Validate(_ context.Context) error {
+func (s *backupStore) validateRaw() error {
 	dirs, err := s.objectStore.ListCommonPrefixes(s.bucket, s.layout.rootPrefix, "/")
 	if err != nil {
 		return errors.WithStack(err)
@@ -359,6 +358,33 @@ func (s *backupStore) Validate(_ context.Context) error {
 	}
 
 	return nil
+}
+
+func (s *backupStore) GetRepoCredential(ctx context.Context, repoKey string) ([]byte, error) {
+	if s.storageFormat != string(velerov1api.BackupStorageFormat20) {
+		return nil, errors.Errorf("storage format %s doesn't support storing repo credentials", s.storageFormat)
+	}
+
+	if s.secretName == "" {
+		return nil, errors.New("invalid secret for encryption store")
+	}
+
+	passphrase, err := s.secretStore.Get(ctx, builder.ForSecretKeySelector(s.secretName, s.locationName).Result())
+	if err != nil {
+		return nil, errors.Wrapf(err, "error getting passphrase from secret %s", s.secretName)
+	}
+
+	rsd, err := getJSON[StorageDescriptor](s, s.layout.getRootDescriptorKey())
+	if err != nil {
+		return nil, errors.Wrap(err, "error getting RSD from backup storage")
+	}
+
+	dek, err := CreateDEKRepo(rsd, passphrase, s.storageFormat, repoKey)
+	if err != nil {
+		return nil, errors.Wrap(err, "error creating dek-repo")
+	}
+
+	return dek, nil
 }
 
 func (s *backupStore) ListBackups() ([]string, error) {

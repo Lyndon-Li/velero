@@ -72,14 +72,14 @@ func CreateDEKResourceForRSD(rsd *StorageDescriptor, passphrase string, storageF
 	return encryption.CreateDekResource(bmk, rsd.BSLID)
 }
 
-func CreateDEKRepo(rsd *StorageDescriptor, passphrase string, storageFormat string) ([]byte, error) {
+func CreateDEKRepo(rsd *StorageDescriptor, passphrase string, storageFormat string, repoKey string) ([]byte, error) {
 	bmk, err := extractBMKFromRSD(rsd, passphrase, storageFormat)
 	if err != nil {
 		return nil, errors.Wrap(err, "error extracting bmk")
 	}
 	defer clear(bmk)
 
-	return encryption.CreateDekResource(bmk, rsd.BSLID)
+	return encryption.CreateDekRepo(bmk, rsd.BSLID, repoKey)
 }
 
 func headerChecksum(rsd *StorageDescriptor) string {
