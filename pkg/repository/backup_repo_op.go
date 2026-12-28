@@ -41,6 +41,10 @@ var (
 	errBackupRepoNotProvisioned = errors.New("backup repository not provisioned")
 )
 
+func (k *BackupRepositoryKey) String() string {
+	return fmt.Sprintf("%s-%s-%s", k.VolumeNamespace, k.BackupLocation, k.RepositoryType)
+}
+
 func repoLabelsFromKey(key BackupRepositoryKey) labels.Set {
 	return map[string]string{
 		velerov1api.VolumeNamespaceLabel: label.GetValidName(key.VolumeNamespace),
@@ -95,7 +99,7 @@ func NewBackupRepository(namespace string, key BackupRepositoryKey) *velerov1api
 	return &velerov1api.BackupRepository{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace,
-			Name:      fmt.Sprintf("%s-%s-%s", key.VolumeNamespace, key.BackupLocation, key.RepositoryType),
+			Name:      key.String(),
 			Labels:    repoLabelsFromKey(key),
 		},
 		Spec: velerov1api.BackupRepositorySpec{

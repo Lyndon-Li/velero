@@ -21,12 +21,14 @@ import (
 	"time"
 
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	corev1api "k8s.io/api/core/v1"
 )
 
 // RepoParam includes the parameters to manipulate a backup repository
 type RepoParam struct {
 	BackupLocation *velerov1api.BackupStorageLocation
 	BackupRepo     *velerov1api.BackupRepository
+	KeySelector    *corev1api.SecretKeySelector
 	CacheDir       string
 }
 

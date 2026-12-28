@@ -39,14 +39,20 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/velero-io/velero/internal/credentials"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/constant"
 	"github.com/velero-io/velero/pkg/label"
 	"github.com/velero-io/velero/pkg/metrics"
+	"github.com/velero-io/velero/pkg/persistence"
+	"github.com/velero-io/velero/pkg/plugin/clientmgmt"
+	"github.com/velero-io/velero/pkg/repository"
+	repokeys "github.com/velero-io/velero/pkg/repository/keys"
 	"github.com/velero-io/velero/pkg/repository/maintenance"
 	repomanager "github.com/velero-io/velero/pkg/repository/manager"
 	"github.com/velero-io/velero/pkg/util/kube"
 	"github.com/velero-io/velero/pkg/util/logging"
+	"github.com/velero-io/velero/pkg/util/velero"
 )
 
 const (
@@ -66,6 +72,9 @@ type BackupRepoReconciler struct {
 	backupRepoConfig      string
 	repositoryManager     repomanager.Manager
 	repoMaintenanceConfig string
+	secretStore           credentials.SecretStore
+	newPluginManager      func(logrus.FieldLogger) clientmgmt.Manager
+	backupStoreGetter     persistence.BackupStoreGetter
 	logLevel              logrus.Level
 	logFormat             *logging.FormatFlag
 	metrics               *metrics.ServerMetrics
@@ -79,6 +88,9 @@ func NewBackupRepoReconciler(
 	maintenanceFrequency time.Duration,
 	backupRepoConfig string,
 	repoMaintenanceConfig string,
+	secretStore credentials.SecretStore,
+	newPluginManager func(logrus.FieldLogger) clientmgmt.Manager,
+	backupStoreGetter persistence.BackupStoreGetter,
 	logLevel logrus.Level,
 	logFormat *logging.FormatFlag,
 	metrics *metrics.ServerMetrics,
@@ -92,6 +104,9 @@ func NewBackupRepoReconciler(
 		backupRepoConfig,
 		repositoryManager,
 		repoMaintenanceConfig,
+		secretStore,
+		newPluginManager,
+		backupStoreGetter,
 		logLevel,
 		logFormat,
 		metrics,
@@ -184,11 +199,11 @@ func (r *BackupRepoReconciler) needInvalidBackupRepo(oldObj client.Object, newOb
 
 	logger := r.logger.WithField("BSL", newBSL.Name)
 
-	if oldBSL.Status.Phase != newBSL.Status.Phase {
+	if oldBSL.Spec.StorageFormat != newBSL.Spec.StorageFormat {
 		logger.WithFields(logrus.Fields{
-			"old phase": oldBSL.Status.Phase,
-			"new phase": newBSL.Status.Phase,
-		}).Info("BSL's phase has changed, invalid backup repositories")
+			"old format": oldBSL.Spec.StorageFormat,
+			"new format": newBSL.Spec.StorageFormat,
+		}).Info("BSL's storage format has changed, invalid backup repositories")
 
 		return true
 	}
@@ -267,13 +282,8 @@ func (r *BackupRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	if err := r.mayRefreshRepoCredentials(backupRepo); err != nil {
-		log.WithError(err).Errorf("Failed to refresh credentials for repo %s", backupRepo.Name)
-		return ctrl.Result{}, errors.WithStack(err)
-	}
-
 	if backupRepo.Status.Phase == "" || backupRepo.Status.Phase == velerov1api.BackupRepositoryPhaseNew {
-		if err := r.initializeRepo(ctx, backupRepo, log); err != nil {
+		if err := r.initializeRepo(ctx, backupRepo, bsl, log); err != nil {
 			log.WithError(err).Error("error initialize repository")
 			return ctrl.Result{}, errors.WithStack(err)
 		}
@@ -291,7 +301,7 @@ func (r *BackupRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	switch backupRepo.Status.Phase {
 	case velerov1api.BackupRepositoryPhaseNotReady:
-		ready, err := r.checkNotReadyRepo(ctx, backupRepo, log)
+		ready, err := r.checkNotReadyRepo(ctx, backupRepo, bsl, log)
 		if err != nil {
 			return ctrl.Result{}, err
 		} else if !ready {
@@ -326,6 +336,57 @@ func (r *BackupRepoReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{}, nil
 }
 
+func (r *BackupRepoReconciler) refreshRepoCredentials(ctx context.Context, req *velerov1api.BackupRepository, bsl *velerov1api.BackupStorageLocation) error {
+	if bsl.Status.Phase == velerov1api.BackupStorageLocationPhaseUnavailable {
+		return errors.Errorf("BSL %s is unavailable", bsl.Name)
+	}
+
+	storageFormat := velero.GetBSLStorageFormat(bsl)
+	if storageFormat != velerov1api.BackupStorageFormat10 && storageFormat != velerov1api.BackupStorageFormat20 {
+		return errors.Errorf("invalid backup storage format %s", storageFormat)
+	}
+
+	repoKey := repository.BackupRepositoryKey{
+		VolumeNamespace: req.Spec.VolumeNamespace,
+		BackupLocation:  req.Spec.BackupStorageLocation,
+		RepositoryType:  req.Spec.RepositoryType,
+	}
+
+	selector := repokeys.RepoSecretSelector(repoKey.String(), bsl.Spec.StorageFormat)
+
+	if bsl.Spec.StorageFormat == velerov1api.BackupStorageFormat10 {
+		r.secretStore.Update(selector, []byte(repokeys.DefaultCredentials), false)
+		return nil
+	}
+
+	pluginManager := r.newPluginManager(r.logger)
+	defer pluginManager.CleanupClients()
+
+	repoStore, err := r.backupStoreGetter.GetRepoStore(ctx, bsl, pluginManager, r.logger)
+	if err != nil {
+		return errors.Wrapf(err, "error getting repo store for BSL %s", bsl.Name)
+	}
+
+	credentials, err := repoStore.GetRepoCredential(ctx, repoKey.String())
+	if err != nil {
+		return errors.Wrapf(err, "error getting repo store for BSL %s", bsl.Name)
+	}
+
+	r.secretStore.Update(selector, credentials, true)
+
+	return nil
+}
+
+func (r *BackupRepoReconciler) removeRepoCredentials(req *velerov1api.BackupRepository, bsl *velerov1api.BackupStorageLocation) {
+	repoKey := repository.BackupRepositoryKey{
+		VolumeNamespace: req.Spec.VolumeNamespace,
+		BackupLocation:  req.Spec.BackupStorageLocation,
+		RepositoryType:  req.Spec.RepositoryType,
+	}
+
+	r.secretStore.Remove(repokeys.RepoSecretSelector(repoKey.String(), bsl.Spec.StorageFormat))
+}
+
 func (r *BackupRepoReconciler) getBSL(ctx context.Context, req *velerov1api.BackupRepository) (*velerov1api.BackupStorageLocation, error) {
 	loc := new(velerov1api.BackupStorageLocation)
 
@@ -339,7 +400,7 @@ func (r *BackupRepoReconciler) getBSL(ctx context.Context, req *velerov1api.Back
 	return loc, nil
 }
 
-func (r *BackupRepoReconciler) initializeRepo(ctx context.Context, req *velerov1api.BackupRepository, log logrus.FieldLogger) error {
+func (r *BackupRepoReconciler) initializeRepo(ctx context.Context, req *velerov1api.BackupRepository, bsl *velerov1api.BackupStorageLocation, log logrus.FieldLogger) error {
 	log.WithField("repoConfig", r.backupRepoConfig).Info("Initializing backup repository")
 
 	config, err := getBackupRepositoryConfig(ctx, r, r.backupRepoConfig, r.namespace, req.Name, req.Spec.RepositoryType, log)
@@ -358,6 +419,10 @@ func (r *BackupRepoReconciler) initializeRepo(ctx context.Context, req *velerov1
 		rr.Spec.RepositoryConfig = config
 	}); err != nil {
 		return err
+	}
+
+	if err := r.refreshRepoCredentials(ctx, req, bsl); err != nil {
+		return r.patchBackupRepository(ctx, req, repoNotReady(err.Error()))
 	}
 
 	if err := ensureRepo(req, r.repositoryManager); err != nil {
@@ -573,8 +638,12 @@ func dueForMaintenance(req *velerov1api.BackupRepository, now time.Time) bool {
 	return req.Status.LastMaintenanceTime == nil || req.Status.LastMaintenanceTime.Add(req.Spec.MaintenanceFrequency.Duration).Before(now)
 }
 
-func (r *BackupRepoReconciler) checkNotReadyRepo(ctx context.Context, req *velerov1api.BackupRepository, log logrus.FieldLogger) (bool, error) {
+func (r *BackupRepoReconciler) checkNotReadyRepo(ctx context.Context, req *velerov1api.BackupRepository, bsl *velerov1api.BackupStorageLocation, log logrus.FieldLogger) (bool, error) {
 	log.Info("Checking backup repository for readiness")
+
+	if err := r.refreshRepoCredentials(ctx, req, bsl); err != nil {
+		return false, r.patchBackupRepository(ctx, req, repoNotReady(err.Error()))
+	}
 
 	// we need to ensure it (first check, if check fails, attempt to init)
 	// because we don't know if it's been successfully initialized yet.

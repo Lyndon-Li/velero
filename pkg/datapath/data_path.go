@@ -22,6 +22,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
+	corev1api "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -128,13 +129,19 @@ func (dp *generalDataPath) Init(ctx context.Context, param any) error {
 		return errors.Wrapf(err, "error to ensure backup repository %s-%s-%s", initParam.BSLName, initParam.SourceNamespace, initParam.RepositoryType)
 	}
 
-	err = dp.boostRepoConnect(ctx, initParam.RepositoryType, initParam.CredentialGetter, initParam.CacheDir)
+	repoKey := repository.BackupRepositoryKey{
+		VolumeNamespace: initParam.SourceNamespace,
+		BackupLocation:  initParam.BSLName,
+		RepositoryType:  initParam.RepositoryType,
+	}
+
+	err = dp.boostRepoConnect(ctx, initParam.RepositoryType, initParam.CredentialGetter, repokey.RepoSecretSelector(repoKey.String(), backupLocation.Spec.StorageFormat), initParam.CacheDir)
 	if err != nil {
 		return errors.Wrapf(err, "error to boost backup repository connection %s-%s-%s", initParam.BSLName, initParam.SourceNamespace, initParam.RepositoryType)
 	}
 
 	dp.uploaderProv, err = provider.NewUploaderProvider(ctx, dp.client, initParam.UploaderType, dp.requestorType, initParam.RepoIdentifier,
-		dp.backupLocation, dp.backupRepo, initParam.CredentialGetter, repokey.RepoKeySelector(), dp.log)
+		dp.backupLocation, dp.backupRepo, initParam.CredentialGetter, repokey.RepoSecretSelector(repoKey.String(), backupLocation.Spec.StorageFormat), dp.log)
 	if err != nil {
 		return errors.Wrapf(err, "error creating uploader %s", initParam.UploaderType)
 	}
@@ -303,9 +310,13 @@ func (dp *generalDataPath) Cancel() {
 	dp.log.WithField("user", dp.jobName).Info("FileSystemBR is canceled")
 }
 
-func (dp *generalDataPath) boostRepoConnect(ctx context.Context, repositoryType string, credentialGetter *credentials.CredentialGetter, cacheDir string) error {
+func (dp *generalDataPath) boostRepoConnect(ctx context.Context, repositoryType string, credentialGetter *credentials.CredentialGetter, repoKeySelector *corev1api.SecretKeySelector, cacheDir string) error {
 	if repositoryType == velerov1api.BackupRepositoryTypeKopia {
-		if err := repoProvider.NewUnifiedRepoProvider(*credentialGetter, repositoryType, dp.log).BoostRepoConnect(ctx, repoProvider.RepoParam{BackupLocation: dp.backupLocation, BackupRepo: dp.backupRepo, CacheDir: cacheDir}); err != nil {
+		if err := repoProvider.NewUnifiedRepoProvider(*credentialGetter, repositoryType, dp.log).BoostRepoConnect(ctx, repoProvider.RepoParam{
+			BackupLocation: dp.backupLocation,
+			BackupRepo:     dp.backupRepo,
+			KeySelector:    repoKeySelector,
+			CacheDir:       cacheDir}); err != nil {
 			return err
 		}
 

@@ -25,13 +25,13 @@ import (
 	"github.com/cockroachdb/errors"
 	"github.com/kopia/kopia/snapshot/upload"
 	"github.com/sirupsen/logrus"
+	corev1api "k8s.io/api/core/v1"
 
 	"github.com/velero-io/velero/pkg/uploader"
 	"github.com/velero-io/velero/pkg/uploader/kopia"
 
 	"github.com/velero-io/velero/internal/credentials"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
-	repokeys "github.com/velero-io/velero/pkg/repository/keys"
 	"github.com/velero-io/velero/pkg/repository/udmrepo"
 	"github.com/velero-io/velero/pkg/repository/udmrepo/service"
 )
@@ -42,11 +42,12 @@ var BackupRepoServiceCreateFunc = service.Create
 
 // kopiaProvider recorded info related with kopiaProvider
 type kopiaProvider struct {
-	requestorType string
-	bkRepo        udmrepo.BackupRepo
-	credGetter    *credentials.CredentialGetter
-	log           logrus.FieldLogger
-	canceling     int32
+	requestorType   string
+	bkRepo          udmrepo.BackupRepo
+	credGetter      *credentials.CredentialGetter
+	repoKeySelector *corev1api.SecretKeySelector
+	log             logrus.FieldLogger
+	canceling       int32
 }
 
 // NewKopiaUploaderProvider initialized with open or create a repository
@@ -54,13 +55,15 @@ func NewKopiaUploaderProvider(
 	requestorType string,
 	ctx context.Context,
 	credGetter *credentials.CredentialGetter,
+	repoKeySelector *corev1api.SecretKeySelector,
 	backupRepo *velerov1api.BackupRepository,
 	log logrus.FieldLogger,
 ) (Provider, error) {
 	kp := &kopiaProvider{
-		requestorType: requestorType,
-		log:           log,
-		credGetter:    credGetter,
+		requestorType:   requestorType,
+		log:             log,
+		credGetter:      credGetter,
+		repoKeySelector: repoKeySelector,
 	}
 	//repoUID which is used to generate kopia repository config with unique directory path
 	repoUID := string(backupRepo.GetUID())
@@ -198,7 +201,7 @@ func (kp *kopiaProvider) GetPassword(param any) (string, error) {
 	if kp.credGetter.FromSecret == nil {
 		return "", errors.New("invalid credentials interface")
 	}
-	rawPass, err := kp.credGetter.FromSecret.Get(context.TODO(), repokeys.RepoKeySelector())
+	rawPass, err := kp.credGetter.FromSecret.Get(context.TODO(), kp.repoKeySelector)
 	if err != nil {
 		return "", errors.Wrap(err, "error to get password")
 	}

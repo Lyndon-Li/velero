@@ -130,3 +130,11 @@ func GetVeleroServerAnnotationValue(deployment *appsv1api.Deployment, key string
 func BSLIsAvailable(bsl velerov1api.BackupStorageLocation) bool {
 	return bsl.Status.Phase == velerov1api.BackupStorageLocationPhaseAvailable
 }
+
+func GetBSLStorageFormat(bsl *velerov1api.BackupStorageLocation) velerov1api.StorageFormat {
+	if bsl.Spec.StorageFormat == "" {
+		return velerov1api.BackupStorageFormat10
+	}
+
+	return bsl.Spec.StorageFormat
+}

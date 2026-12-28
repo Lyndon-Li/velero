@@ -81,7 +81,6 @@ import (
 	"github.com/velero-io/velero/pkg/podexec"
 	"github.com/velero-io/velero/pkg/podvolume"
 	"github.com/velero-io/velero/pkg/repository"
-	repokey "github.com/velero-io/velero/pkg/repository/keys"
 	repomanager "github.com/velero-io/velero/pkg/repository/manager"
 	"github.com/velero-io/velero/pkg/restore"
 	velerotypes "github.com/velero-io/velero/pkg/types"
@@ -528,11 +527,6 @@ func (s *server) checkNodeAgent() {
 }
 
 func (s *server) initRepoManager() error {
-	// ensure the repo key secret is set up
-	if err := repokey.EnsureCommonRepositoryKey(s.kubeClient.CoreV1(), s.namespace); err != nil {
-		return err
-	}
-
 	s.repoLocker = repository.NewRepoLocker()
 	s.repoEnsurer = repository.NewEnsurer(s.mgr.GetClient(), s.logger, s.config.ResourceTimeout)
 
@@ -768,6 +762,9 @@ func (s *server) runControllers(defaultVolumeSnapshotLocations map[string]string
 			s.config.RepoMaintenanceFrequency,
 			s.config.BackupRepoConfig,
 			s.config.RepoMaintenanceJobConfig,
+			s.credentialSecretStore,
+			newPluginManager,
+			backupStoreGetter,
 			s.logLevel,
 			s.config.LogFormat,
 			s.metrics,

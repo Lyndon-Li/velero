@@ -18,14 +18,9 @@ limitations under the License.
 package keys
 
 import (
-	"context"
-
-	"github.com/cockroachdb/errors"
 	corev1api "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/builder"
 )
 
@@ -33,44 +28,18 @@ const (
 	credentialsSecretName = "velero-repo-credentials"
 	credentialsKey        = "repository-password"
 
-	encryptionKey = "static-passw0rd"
+	DefaultCredentials = "static-passw0rd"
 )
-
-func EnsureCommonRepositoryKey(secretClient corev1client.SecretsGetter, namespace string) error {
-	_, err := secretClient.Secrets(namespace).Get(context.TODO(), credentialsSecretName, metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return errors.WithStack(err)
-	}
-	if err == nil {
-		return nil
-	}
-
-	// if we got here, we got an IsNotFound error, so we need to create the key
-
-	secret := &corev1api.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: namespace,
-			Name:      credentialsSecretName,
-		},
-		Type: corev1api.SecretTypeOpaque,
-		Data: map[string][]byte{
-			credentialsKey: []byte(encryptionKey),
-		},
-	}
-
-	if _, err = secretClient.Secrets(namespace).Create(context.TODO(), secret, metav1.CreateOptions{}); err != nil {
-		return errors.Wrapf(err, "error creating %s secret", credentialsSecretName)
-	}
-
-	return nil
-}
 
 // RepoKeySelector returns the SecretKeySelector which can be used to fetch
 // the backup repository key.
-func RepoKeySelector() *corev1api.SecretKeySelector {
-	// For now, all backup repos share the same key so we don't need the repoName to fetch it.
-	// When we move to full-backup encryption, we'll likely have a separate key per backup repo
-	// (all within the Velero server's namespace) so RepoKeySelector will need to select the key
-	// for that repo.
-	return builder.ForSecretKeySelector(credentialsSecretName, credentialsKey).Result()
+func RepoSecretSelector(repoKey string, storageFormat velerov1api.StorageFormat) *corev1api.SecretKeySelector {
+	switch storageFormat {
+	case velerov1api.BackupStorageFormat10:
+		return builder.ForSecretKeySelector(credentialsSecretName, credentialsKey).Result()
+	case velerov1api.BackupStorageFormat20:
+		return builder.ForSecretKeySelector(credentialsSecretName, repoKey).Result()
+	default:
+		return nil
+	}
 }

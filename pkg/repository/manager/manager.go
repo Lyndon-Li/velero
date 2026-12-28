@@ -29,6 +29,7 @@ import (
 	"github.com/velero-io/velero/internal/credentials"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/repository"
+	repokey "github.com/velero-io/velero/pkg/repository/keys"
 	"github.com/velero-io/velero/pkg/repository/provider"
 	"github.com/velero-io/velero/pkg/util/filesystem"
 )
@@ -299,9 +300,17 @@ func (m *manager) assembleRepoParam(repo *velerov1api.BackupRepository) (provide
 	if err := m.client.Get(context.Background(), client.ObjectKey{Namespace: m.namespace, Name: repo.Spec.BackupStorageLocation}, bsl); err != nil {
 		return provider.RepoParam{}, errors.WithStack(err)
 	}
+
+	repoKey := repository.BackupRepositoryKey{
+		VolumeNamespace: repo.Spec.VolumeNamespace,
+		BackupLocation:  repo.Spec.BackupStorageLocation,
+		RepositoryType:  repo.Spec.RepositoryType,
+	}
+
 	return provider.RepoParam{
 		BackupLocation: bsl,
 		BackupRepo:     repo,
+		KeySelector:    repokey.RepoSecretSelector(repoKey.String(), bsl.Spec.StorageFormat),
 	}, nil
 }
 

@@ -29,11 +29,11 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
+	corev1api "k8s.io/api/core/v1"
 
 	"github.com/velero-io/velero/internal/credentials"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	repoconfig "github.com/velero-io/velero/pkg/repository/config"
-	repokey "github.com/velero-io/velero/pkg/repository/keys"
 	"github.com/velero-io/velero/pkg/repository/udmrepo"
 	reposervice "github.com/velero-io/velero/pkg/repository/udmrepo/service"
 )
@@ -401,12 +401,16 @@ func (urp *unifiedRepoProvider) ClientSideCacheLimit(repoOption map[string]strin
 }
 
 func (urp *unifiedRepoProvider) GetPassword(param any) (string, error) {
-	_, ok := param.(RepoParam)
+	repoParam, ok := param.(RepoParam)
 	if !ok {
 		return "", errors.Errorf("invalid parameter, expect %T, actual %T", RepoParam{}, param)
 	}
 
-	repoPassword, err := getRepoPassword(urp.credentialGetter.FromSecret)
+	if repoParam.KeySelector == nil {
+		return "", errors.New("invalid repo secret selector")
+	}
+
+	repoPassword, err := getRepoPassword(urp.credentialGetter.FromSecret, repoParam.KeySelector)
 	if err != nil {
 		return "", errors.Wrap(err, "error to get repo password")
 	}
@@ -458,12 +462,12 @@ func (urcp *unifiedRepoConfigProvider) ClientSideCacheLimit(repoOption map[strin
 	return urcp.repoService.ClientSideCacheLimit(repoOption)
 }
 
-func getRepoPassword(secretStore credentials.SecretStore) (string, error) {
+func getRepoPassword(secretStore credentials.SecretStore, selector *corev1api.SecretKeySelector) (string, error) {
 	if secretStore == nil {
 		return "", errors.New("invalid credentials interface")
 	}
 
-	rawPass, err := secretStore.Get(context.TODO(), repokey.RepoKeySelector())
+	rawPass, err := secretStore.Get(context.TODO(), selector)
 	if err != nil {
 		return "", errors.Wrap(err, "error to get password")
 	}

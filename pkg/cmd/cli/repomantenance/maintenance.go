@@ -26,7 +26,6 @@ import (
 	"github.com/velero-io/velero/pkg/util/filesystem"
 	"github.com/velero-io/velero/pkg/util/logging"
 
-	repokey "github.com/velero-io/velero/pkg/repository/keys"
 	"github.com/velero-io/velero/pkg/repository/maintenance"
 	repomanager "github.com/velero-io/velero/pkg/repository/manager"
 )
@@ -115,11 +114,6 @@ func (o *Options) initClient(f velerocli.Factory) (client.Client, error) {
 }
 
 func initRepoManager(namespace string, cli client.Client, kubeClient kubernetes.Interface, logger logrus.FieldLogger) (repomanager.Manager, error) {
-	// ensure the repo key secret is set up
-	if err := repokey.EnsureCommonRepositoryKey(kubeClient.CoreV1(), namespace); err != nil {
-		return nil, errors.Wrap(err, "failed to ensure repository key")
-	}
-
 	repoLocker := repository.NewRepoLocker()
 
 	credentialFileStore, err := credentials.NewNamespacedFileStore(

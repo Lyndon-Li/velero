@@ -23,10 +23,10 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
+	corev1api "k8s.io/api/core/v1"
 
 	"github.com/velero-io/velero/internal/credentials"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
-	repokeys "github.com/velero-io/velero/pkg/repository/keys"
 	"github.com/velero-io/velero/pkg/repository/udmrepo"
 	"github.com/velero-io/velero/pkg/uploader"
 	"github.com/velero-io/velero/pkg/uploader/block"
@@ -36,10 +36,11 @@ var blockBackupFunc = block.Backup
 var blockRestoreFunc = block.Restore
 
 type blockProvider struct {
-	requestorType string
-	bkRepo        udmrepo.BackupRepo
-	credGetter    *credentials.CredentialGetter
-	log           logrus.FieldLogger
+	requestorType   string
+	bkRepo          udmrepo.BackupRepo
+	credGetter      *credentials.CredentialGetter
+	repoKeySelector *corev1api.SecretKeySelector
+	log             logrus.FieldLogger
 }
 
 // NewBlockUploaderProvider initialized with open or create a repository
@@ -47,13 +48,15 @@ func NewBlockUploaderProvider(
 	requestorType string,
 	ctx context.Context,
 	credGetter *credentials.CredentialGetter,
+	repoKeySelector *corev1api.SecretKeySelector,
 	backupRepo *velerov1api.BackupRepository,
 	log logrus.FieldLogger,
 ) (Provider, error) {
 	bp := &blockProvider{
-		requestorType: requestorType,
-		log:           log,
-		credGetter:    credGetter,
+		requestorType:   requestorType,
+		log:             log,
+		credGetter:      credGetter,
+		repoKeySelector: repoKeySelector,
 	}
 
 	repoUID := string(backupRepo.GetUID())
@@ -85,7 +88,7 @@ func (bp *blockProvider) GetPassword(param any) (string, error) {
 	if bp.credGetter.FromSecret == nil {
 		return "", errors.New("invalid credentials interface")
 	}
-	rawPass, err := bp.credGetter.FromSecret.Get(context.TODO(), repokeys.RepoKeySelector())
+	rawPass, err := bp.credGetter.FromSecret.Get(context.TODO(), bp.repoKeySelector)
 	if err != nil {
 		return "", errors.Wrap(err, "error to get password")
 	}

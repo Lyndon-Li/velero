@@ -29,6 +29,9 @@ import (
 	kbclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+var SecretNotFoundErr = errors.New("secret is not found")
+var SecretKeyNotFoundErr = errors.New("secret key is not found")
+
 func GetSecret(ctx context.Context, client kbclient.Client, namespace, name string) (*corev1api.Secret, error) {
 	secret := &corev1api.Secret{}
 	if err := client.Get(ctx, kbclient.ObjectKey{
@@ -43,13 +46,13 @@ func GetSecret(ctx context.Context, client kbclient.Client, namespace, name stri
 
 func GetSecretKey(ctx context.Context, client kbclient.Client, namespace string, selector *corev1api.SecretKeySelector) ([]byte, error) {
 	secret, err := GetSecret(ctx, client, namespace, selector.Name)
-	if err != nil {
-		return nil, err
+	if apierrors.IsNotFound(err) {
+		return nil, SecretNotFoundErr
 	}
 
 	key, found := secret.Data[selector.Key]
 	if !found {
-		return nil, errors.Errorf("%q secret is missing data for key %q", selector.Name, selector.Key)
+		return nil, SecretKeyNotFoundErr
 	}
 
 	return key, nil
