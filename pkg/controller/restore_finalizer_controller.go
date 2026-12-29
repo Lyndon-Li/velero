@@ -18,7 +18,6 @@ package controller
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -45,6 +44,7 @@ import (
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	velerov2alpha1 "github.com/velero-io/velero/pkg/apis/velero/v2alpha1"
 	serverconfig "github.com/velero-io/velero/pkg/cmd/server/config"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/constant"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/label"
@@ -56,6 +56,7 @@ import (
 	csiutil "github.com/velero-io/velero/pkg/util/csi"
 	kubeutil "github.com/velero-io/velero/pkg/util/kube"
 	"github.com/velero-io/velero/pkg/util/results"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 type restoreFinalizerReconciler struct {
@@ -155,6 +156,11 @@ func (r *restoreFinalizerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, errors.Wrap(err, "error getting backup store")
 	}
 
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
+	if err != nil {
+		return ctrl.Result{}, errors.Wrap(err, "error selecting restore metadata compression")
+	}
+
 	backupVolumeInfos, err := backupStore.GetBackupVolumeInfos(restore.Spec.BackupName)
 	if err != nil {
 		log.WithError(err).Errorf("error getting volumeInfo for backup %s", restore.Spec.BackupName)
@@ -184,6 +190,7 @@ func (r *restoreFinalizerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	finalizerCtx := &finalizerContext{
 		logger:             log,
 		backupStore:        backupStore,
+		compressor:         compressor,
 		restore:            restore,
 		crClient:           r.crClient,
 		backupVolumeInfos:  backupVolumeInfos,
@@ -213,7 +220,7 @@ func (r *restoreFinalizerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	if warningCnt > 0 || errCnt > 0 {
-		err := r.updateResults(backupStore, restore, &warnings, &errs)
+		err := r.updateResults(backupStore, restore, &warnings, &errs, compressor)
 		if err != nil {
 			log.WithError(err).Error("error updating results")
 			return ctrl.Result{}, errors.Wrap(err, "error updating results")
@@ -234,7 +241,7 @@ func (r *restoreFinalizerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	return ctrl.Result{}, nil
 }
 
-func (r *restoreFinalizerReconciler) updateResults(backupStore persistence.BackupStore, restore *velerov1api.Restore, newWarnings *results.Result, newErrs *results.Result) error {
+func (r *restoreFinalizerReconciler) updateResults(backupStore persistence.BackupStore, restore *velerov1api.Restore, newWarnings *results.Result, newErrs *results.Result, compressor compression.Factory) error {
 	originResults, err := backupStore.GetRestoreResults(restore.Name)
 	if err != nil {
 		return errors.Wrap(err, "error getting restore results")
@@ -248,7 +255,7 @@ func (r *restoreFinalizerReconciler) updateResults(backupStore persistence.Backu
 		"warnings": warnings,
 		"errors":   errs,
 	}
-	if err := putResults(restore, m, backupStore); err != nil {
+	if err := putResults(restore, m, backupStore, compressor); err != nil {
 		return errors.Wrap(err, "error putting restore results")
 	}
 
@@ -304,6 +311,7 @@ type finalizerContext struct {
 	restore                  *velerov1api.Restore
 	crClient                 client.Client
 	backupStore              persistence.BackupStore
+	compressor               compression.Factory
 	backupVolumeInfos        []*volume.BackupVolumeInfo
 	restoreVolumeInfos       []*volume.RestoreVolumeInfo
 	restoredPVCList          map[string]struct{}
@@ -645,14 +653,18 @@ func (ctx *finalizerContext) updateVolumeInfos() (errs results.Result) {
 	}
 
 	buffer := new(bytes.Buffer)
-	gzw := gzip.NewWriter(buffer)
-	defer gzw.Close()
-	if err := json.NewEncoder(gzw).Encode(ctx.restoreVolumeInfos); err != nil {
+	cw, err := ctx.compressor.NewWriter(buffer)
+	if err != nil {
+		errs.Add("cluster", errors.Wrapf(err, "error creating compression writer for restore %s", ctx.restore.Name))
+		return errs
+	}
+	defer cw.Close()
+	if err := json.NewEncoder(cw).Encode(ctx.restoreVolumeInfos); err != nil {
 		errs.Add("cluster", errors.Wrapf(err, "error encoding restore volume infos to JSON for restore %s", ctx.restore.Name))
 		return errs
 	}
-	if err := gzw.Close(); err != nil {
-		errs.Add("cluster", errors.Wrapf(err, "error closing gzip writer for restore %s", ctx.restore.Name))
+	if err := cw.Close(); err != nil {
+		errs.Add("cluster", errors.Wrapf(err, "error closing compression writer for restore %s", ctx.restore.Name))
 		return errs
 	}
 	if err := ctx.backupStore.PutRestoreVolumeInfo(ctx.restore.Name, buffer); err != nil {

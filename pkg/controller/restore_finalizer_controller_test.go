@@ -51,6 +51,7 @@ import (
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	velerov2alpha1 "github.com/velero-io/velero/pkg/apis/velero/v2alpha1"
 	"github.com/velero-io/velero/pkg/builder"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/label"
 	"github.com/velero-io/velero/pkg/metrics"
@@ -242,10 +243,17 @@ func TestUpdateResult(t *testing.T) {
 	res := map[string]results.Result{"warnings": {}, "errors": {}}
 
 	backupStore.On("GetRestoreResults", restore.Name).Return(res, nil)
-	backupStore.On("PutRestoreResults", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+	backupStore.On("PutRestoreResults", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		data, err := io.ReadAll(args.Get(2).(io.Reader))
+		require.NoError(t, err)
+		require.True(t, bytes.HasPrefix(data, []byte{0x28, 0xb5, 0x2f, 0xfd}))
+	}).Return(nil)
 
-	err := r.updateResults(backupStore, restore, &results.Result{}, &results.Result{})
+	compressor, err := compression.NewFactory(velerov1api.BackupStorageFormat20)
 	require.NoError(t, err)
+	err = r.updateResults(backupStore, restore, &results.Result{}, &results.Result{}, compressor)
+	require.NoError(t, err)
+	backupStore.AssertExpectations(t)
 }
 
 func TestPatchDynamicPVWithVolumeInfo(t *testing.T) {
@@ -1494,6 +1502,9 @@ func TestCleanupStubVGSC(t *testing.T) {
 }
 
 func TestUpdateVolumeInfos(t *testing.T) {
+	compressor, err := compression.NewFactory(velerov1api.BackupStorageFormat10)
+	require.NoError(t, err)
+
 	tests := []struct {
 		name                 string
 		restore              *velerov1api.Restore
@@ -1657,6 +1668,7 @@ func TestUpdateVolumeInfos(t *testing.T) {
 				restore:            tc.restore,
 				crClient:           fakeClient,
 				backupStore:        backupStore,
+				compressor:         compressor,
 				restoreVolumeInfos: tc.restoreVolumeInfos,
 			}
 
@@ -1721,12 +1733,15 @@ func TestUpdateVolumeInfosLongRestoreName(t *testing.T) {
 
 	backupStore := &persistencemocks.BackupStore{}
 	backupStore.On("PutRestoreVolumeInfo", longRestoreName, mock.Anything).Return(nil)
+	compressor, err := compression.NewFactory(velerov1api.BackupStorageFormat10)
+	require.NoError(t, err)
 
 	ctx := &finalizerContext{
 		logger:      velerotest.NewLogger(),
 		restore:     restore,
 		crClient:    fakeClient,
 		backupStore: backupStore,
+		compressor:  compressor,
 		restoreVolumeInfos: []*volume.RestoreVolumeInfo{
 			{
 				PVCName:      "pvc-1",

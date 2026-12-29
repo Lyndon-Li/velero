@@ -18,7 +18,6 @@ package controller
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -754,23 +753,25 @@ func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *ap
 		"errors":   restoreErrors,
 	}
 
-	if err := putResults(restore, m, backupStore); err != nil {
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
+	if err != nil {
+		return errors.Wrap(err, "error selecting restore metadata compression")
+	}
+
+	if err := putResults(restore, m, backupStore, compressor); err != nil {
 		r.logger.WithError(err).Error("Error uploading restore results to backup storage")
 	}
 
-	if err := putRestoredResourceList(restore, restoreReq.RestoredResourceList(), backupStore); err != nil {
+	if err := putRestoredResourceList(restore, restoreReq.RestoredResourceList(), backupStore, compressor); err != nil {
 		r.logger.WithError(err).Error("Error uploading restored resource list to backup storage")
 	}
 
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
-	if err != nil {
-		r.logger.WithError(err).Error("Error selecting restore item operations compression")
-	} else if err := putOperationsForRestore(restore, *restoreReq.GetItemOperationsList(), backupStore, compressor); err != nil {
+	if err := putOperationsForRestore(restore, *restoreReq.GetItemOperationsList(), backupStore, compressor); err != nil {
 		r.logger.WithError(err).Error("Error uploading restore item action operation resource list to backup storage")
 	}
 
 	restoreReq.RestoreVolumeInfoTracker.Populate(context.TODO(), restoreReq.RestoredResourceList())
-	if err := putRestoreVolumeInfoList(restore, restoreReq.RestoreVolumeInfoTracker.Result(), backupStore); err != nil {
+	if err := putRestoreVolumeInfoList(restore, restoreReq.RestoreVolumeInfoTracker.Result(), backupStore, compressor); err != nil {
 		r.logger.WithError(err).Error("Error uploading restored volume info to backup storage")
 	}
 
@@ -854,17 +855,20 @@ func (r *restoreReconciler) deleteExternalResources(ctx context.Context, restore
 	return nil
 }
 
-func putResults(restore *api.Restore, results map[string]results.Result, backupStore persistence.BackupStore) error {
+func putResults(restore *api.Restore, results map[string]results.Result, backupStore persistence.BackupStore, compressor compression.Factory) error {
 	buf := new(bytes.Buffer)
-	gzw := gzip.NewWriter(buf)
-	defer gzw.Close()
+	cw, err := compressor.NewWriter(buf)
+	if err != nil {
+		return errors.Wrap(err, "error creating compression writer")
+	}
+	defer cw.Close()
 
-	if err := json.NewEncoder(gzw).Encode(results); err != nil {
+	if err := json.NewEncoder(cw).Encode(results); err != nil {
 		return errors.Wrap(err, "error encoding restore results to JSON")
 	}
 
-	if err := gzw.Close(); err != nil {
-		return errors.Wrap(err, "error closing gzip writer")
+	if err := cw.Close(); err != nil {
+		return errors.Wrap(err, "error closing compression writer")
 	}
 
 	if err := backupStore.PutRestoreResults(restore.Spec.BackupName, restore.Name, buf); err != nil {
@@ -874,17 +878,20 @@ func putResults(restore *api.Restore, results map[string]results.Result, backupS
 	return nil
 }
 
-func putRestoredResourceList(restore *api.Restore, list map[string][]string, backupStore persistence.BackupStore) error {
+func putRestoredResourceList(restore *api.Restore, list map[string][]string, backupStore persistence.BackupStore, compressor compression.Factory) error {
 	buf := new(bytes.Buffer)
-	gzw := gzip.NewWriter(buf)
-	defer gzw.Close()
+	cw, err := compressor.NewWriter(buf)
+	if err != nil {
+		return errors.Wrap(err, "error creating compression writer")
+	}
+	defer cw.Close()
 
-	if err := json.NewEncoder(gzw).Encode(list); err != nil {
+	if err := json.NewEncoder(cw).Encode(list); err != nil {
 		return errors.Wrap(err, "error encoding restored resource list to JSON")
 	}
 
-	if err := gzw.Close(); err != nil {
-		return errors.Wrap(err, "error closing gzip writer")
+	if err := cw.Close(); err != nil {
+		return errors.Wrap(err, "error closing compression writer")
 	}
 
 	if err := backupStore.PutRestoredResourceList(restore.Name, buf); err != nil {
@@ -917,17 +924,20 @@ func putOperationsForRestore(restore *api.Restore, operations []*itemoperation.R
 	return nil
 }
 
-func putRestoreVolumeInfoList(restore *api.Restore, volInfoList []*volume.RestoreVolumeInfo, store persistence.BackupStore) error {
+func putRestoreVolumeInfoList(restore *api.Restore, volInfoList []*volume.RestoreVolumeInfo, store persistence.BackupStore, compressor compression.Factory) error {
 	buf := new(bytes.Buffer)
-	gzw := gzip.NewWriter(buf)
-	defer gzw.Close()
+	cw, err := compressor.NewWriter(buf)
+	if err != nil {
+		return errors.Wrap(err, "error creating compression writer")
+	}
+	defer cw.Close()
 
-	if err := json.NewEncoder(gzw).Encode(volInfoList); err != nil {
+	if err := json.NewEncoder(cw).Encode(volInfoList); err != nil {
 		return errors.Wrap(err, "error encoding restore volume info list to JSON")
 	}
 
-	if err := gzw.Close(); err != nil {
-		return errors.Wrap(err, "error closing gzip writer")
+	if err := cw.Close(); err != nil {
+		return errors.Wrap(err, "error closing compression writer")
 	}
 
 	return store.PutRestoreVolumeInfo(restore.Name, buf)

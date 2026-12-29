@@ -56,14 +56,18 @@ type objectBackupStoreTestHarness struct {
 	bucket, prefix string
 }
 
-func newObjectBackupStoreTestHarness(bucket, prefix string) *objectBackupStoreTestHarness {
+func newObjectBackupStoreTestHarness(t *testing.T, bucket, prefix string) *objectBackupStoreTestHarness {
+	t.Helper()
 	objectStore := newInMemoryObjectStore(bucket)
+	compressor, err := compression.NewFactory(velerov1api.BackupStorageFormat10)
+	require.NoError(t, err)
 
 	return &objectBackupStoreTestHarness{
 		objectBackupStore: &objectBackupStore{
 			objectStore: objectStore,
 			bucket:      bucket,
 			layout:      NewObjectStoreLayout(prefix),
+			compressor:  compressor,
 			logger:      velerotest.NewLogger(),
 		},
 		objectStore: objectStore,
@@ -156,7 +160,7 @@ func TestIsValid(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("foo", tc.prefix)
+			harness := newObjectBackupStoreTestHarness(t, "foo", tc.prefix)
 
 			for key, obj := range tc.storageData {
 				require.NoError(t, harness.objectStore.PutObject(harness.bucket, key, bytes.NewReader(obj)))
@@ -201,7 +205,7 @@ func TestListBackups(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("foo", tc.prefix)
+			harness := newObjectBackupStoreTestHarness(t, "foo", tc.prefix)
 
 			for key, obj := range tc.storageData {
 				require.NoError(t, harness.objectStore.PutObject(harness.bucket, key, bytes.NewReader(obj)))
@@ -348,7 +352,7 @@ func TestPutBackup(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("foo", tc.prefix)
+			harness := newObjectBackupStoreTestHarness(t, "foo", tc.prefix)
 
 			backupInfo := BackupInfo{
 				Name:                 "backup-1",
@@ -395,7 +399,7 @@ func TestGetBackupMetadata(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("test-bucket", "")
+			harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 			if tc.obj != nil {
 				jsonBytes, err := json.Marshal(tc.obj)
@@ -478,7 +482,7 @@ func testGetObjectList[T any](t *testing.T, get func(*objectBackupStore, string)
 		{name: "mixed entries", input: []*T{nil, first, nil, second, nil}, want: []*T{first, second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("test-bucket", "")
+			harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 			if !tc.missing {
 				var buf bytes.Buffer
 				gzw := gzip.NewWriter(&buf)
@@ -503,7 +507,7 @@ func testGetObjectList[T any](t *testing.T, get func(*objectBackupStore, string)
 }
 
 func TestGetBackupVolumeSnapshots(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	// volumesnapshots file not found should not error
 	harness.objectStore.PutObject(harness.bucket, "backups/test-backup/velero-backup.json", newStringReadSeeker("foo"))
@@ -545,7 +549,7 @@ func TestGetBackupVolumeSnapshots(t *testing.T) {
 }
 
 func TestGetBackupItemOperations(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	// itemoperations file not found should not error
 	harness.objectStore.PutObject(harness.bucket, "backups/test-backup/velero-backup.json", newStringReadSeeker("foo"))
@@ -595,7 +599,7 @@ func TestGetBackupItemOperations(t *testing.T) {
 }
 
 func TestGetRestoreItemOperations(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	// itemoperations file not found should not error
 	res, err := harness.GetRestoreItemOperations("test-restore")
@@ -675,7 +679,7 @@ func TestBackupItemOperationsStorageFormat(t *testing.T) {
 }
 
 func TestGetBackupContents(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	harness.objectStore.PutObject(harness.bucket, "backups/test-backup/test-backup.tar.gz", newStringReadSeeker("foo"))
 
@@ -898,7 +902,7 @@ func TestGetDownloadURL(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("test-bucket", test.prefix)
+			harness := newObjectBackupStoreTestHarness(t, "test-bucket", test.prefix)
 
 			for kind, expectedKey := range test.expectedKeyByKind {
 				t.Run(string(kind), func(t *testing.T) {
@@ -914,7 +918,7 @@ func TestGetDownloadURL(t *testing.T) {
 }
 
 func TestGetCSIVolumeSnapshotClasses(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	// file not found should not error
 	res, err := harness.GetCSIVolumeSnapshotClasses("test-backup")
@@ -946,7 +950,7 @@ func TestGetCSIVolumeSnapshotClasses(t *testing.T) {
 }
 
 func TestGetCSIVolumeSnapshots(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	// file not found should not error
 	res, err := harness.GetCSIVolumeSnapshots("test-backup")
@@ -1234,7 +1238,7 @@ func TestGetBackupVolumeInfos(t *testing.T) {
 		},
 	}
 
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1325,7 +1329,7 @@ func TestGetRestoreVolumeInfos(t *testing.T) {
 		},
 	}
 
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1366,7 +1370,7 @@ func TestGetRestoreVolumeInfos(t *testing.T) {
 }
 
 func TestGetRestoreResults(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	// file not found should not error
 	_, err := harness.GetRestoreResults("test-restore")
@@ -1396,7 +1400,7 @@ func TestGetRestoreResults(t *testing.T) {
 }
 
 func TestGetRestoredResourceList(t *testing.T) {
-	harness := newObjectBackupStoreTestHarness("test-bucket", "")
+	harness := newObjectBackupStoreTestHarness(t, "test-bucket", "")
 
 	// file not found should not error
 	_, err := harness.GetRestoredResourceList("test-restore")
@@ -1441,7 +1445,7 @@ func TestPutBackupVolumeInfos(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("foo", tc.prefix)
+			harness := newObjectBackupStoreTestHarness(t, "foo", tc.prefix)
 
 			volumeInfos := []*volume.BackupVolumeInfo{
 				{
@@ -1486,7 +1490,7 @@ func TestPutRestoreVolumeInfo(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			harness := newObjectBackupStoreTestHarness("foo", tc.prefix)
+			harness := newObjectBackupStoreTestHarness(t, "foo", tc.prefix)
 
 			volumeInfos := []*volume.RestoreVolumeInfo{
 				{
