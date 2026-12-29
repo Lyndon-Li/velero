@@ -590,9 +590,14 @@ func fetchBackupInfoInternal(ctx context.Context, kbClient client.Client, namesp
 // means that the restore failed. This function updates the restore API object with warning and error
 // counts, but *does not* update its phase or patch it via the API.
 func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *api.Restore, info backupInfo, resourceModifiers *resourcemodifiers.ResourceModifiers, restoreResPolicies *resourcepolicies.Policies) error {
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
+	if err != nil {
+		return errors.Wrap(err, "error selecting restore compression")
+	}
+
 	// instantiate the per-restore logger that will output both to a temp file
 	// (for upload to object storage) and to stdout.
-	restoreLog, err := logging.NewTempFileLogger(r.restoreLogLevel, r.logFormat, nil, logrus.Fields{"restore": kubeutil.NamespaceAndName(restore)})
+	restoreLog, err := logging.NewTempFileLogger(r.restoreLogLevel, r.logFormat, nil, logrus.Fields{"restore": kubeutil.NamespaceAndName(restore)}, compressor)
 	if err != nil {
 		return err
 	}
@@ -751,11 +756,6 @@ func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *ap
 	m := map[string]results.Result{
 		"warnings": restoreWarnings,
 		"errors":   restoreErrors,
-	}
-
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
-	if err != nil {
-		return errors.Wrap(err, "error selecting restore metadata compression")
 	}
 
 	if err := putResults(restore, m, backupStore, compressor); err != nil {

@@ -17,7 +17,6 @@ limitations under the License.
 package logging
 
 import (
-	"compress/gzip"
 	"io"
 	"os"
 	"testing"
@@ -26,14 +25,28 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	velerotest "github.com/velero-io/velero/pkg/test"
 )
 
 func TestDualModeLogger(t *testing.T) {
+	for _, format := range []velerov1api.StorageFormat{velerov1api.BackupStorageFormat10, velerov1api.BackupStorageFormat20} {
+		t.Run(string(format), func(t *testing.T) {
+			compressor, err := compression.NewFactory(format)
+			require.NoError(t, err)
+			testDualModeLogger(t, compressor)
+		})
+	}
+}
+
+func testDualModeLogger(t *testing.T, compressor compression.Factory) {
+	t.Helper()
+
 	logMsgExpect := "Expected message in log"
 	logMsgUnexpect := "Unexpected message in log"
 
-	logger, err := NewTempFileLogger(logrus.DebugLevel, FormatText, nil, logrus.Fields{})
+	logger, err := NewTempFileLogger(logrus.DebugLevel, FormatText, nil, logrus.Fields{}, compressor)
 	require.NoError(t, err)
 
 	logger.Info(logMsgExpect)
@@ -45,7 +58,7 @@ func TestDualModeLogger(t *testing.T) {
 	logFile, err := logger.GetPersistFile()
 	require.NoError(t, err)
 
-	logStr, err := readLogString(logFile)
+	logStr, err := readLogString(logFile, compressor)
 	require.NoError(t, err)
 
 	assert.Contains(t, logStr, logMsgExpect)
@@ -58,17 +71,13 @@ func TestDualModeLogger(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 }
 
-func readLogString(file *os.File) (string, error) {
-	gzr, err := gzip.NewReader(file)
+func readLogString(file *os.File, compressor compression.Factory) (string, error) {
+	cr, err := compressor.NewReader(file)
 	if err != nil {
 		return "", err
 	}
+	defer cr.Close()
 
-	buffer := make([]byte, 1024)
-	_, err = gzr.Read(buffer)
-	if err != io.EOF {
-		return "", err
-	}
-
-	return string(buffer[:]), nil
+	data, err := io.ReadAll(cr)
+	return string(data), err
 }

@@ -887,10 +887,15 @@ func (b *backupReconciler) validateAndGetSnapshotLocations(ctx context.Context, 
 func (b *backupReconciler) runBackup(backup *pkgbackup.Request) error {
 	b.logger.WithField(constant.ControllerBackup, kubeutil.NamespaceAndName(backup)).Info("Setting up backup log")
 
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backup.StorageLocation))
+	if err != nil {
+		return errors.Wrap(err, "error selecting backup compression")
+	}
+
 	// Log the backup to both a backup log file and to stdout. This will help see what happened if the upload of the
 	// backup log failed for whatever reason.
 	logCounter := logging.NewLogHook()
-	backupLog, err := logging.NewTempFileLogger(b.backupLogLevel, b.formatFlag, logCounter, logrus.Fields{constant.ControllerBackup: kubeutil.NamespaceAndName(backup)})
+	backupLog, err := logging.NewTempFileLogger(b.backupLogLevel, b.formatFlag, logCounter, logrus.Fields{constant.ControllerBackup: kubeutil.NamespaceAndName(backup)}, compressor)
 	if err != nil {
 		return errors.Wrap(err, "error creating dual mode logger for backup")
 	}
@@ -1020,7 +1025,7 @@ func (b *backupReconciler) runBackup(backup *pkgbackup.Request) error {
 	if logFile, err := backupLog.GetPersistFile(); err != nil {
 		fatalErrs = append(fatalErrs, errors.Wrap(err, "error getting backup log file"))
 	} else {
-		if errs := persistBackup(backup, backupFile, logFile, backupStore, volumeSnapshots, volumeSnapshotContents, volumeSnapshotClasses, results, b.globalCRClient, backupLog); len(errs) > 0 {
+		if errs := persistBackup(backup, backupFile, logFile, backupStore, volumeSnapshots, volumeSnapshotContents, volumeSnapshotClasses, results, b.globalCRClient, backupLog, compressor); len(errs) > 0 {
 			fatalErrs = append(fatalErrs, errs...)
 		}
 	}
@@ -1082,16 +1087,8 @@ func persistBackup(backup *pkgbackup.Request,
 	results map[string]results.Result,
 	crClient kbclient.Client,
 	logger logrus.FieldLogger,
+	compressor compression.Factory,
 ) []error {
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backup.StorageLocation))
-	if err != nil {
-		persistErrs := []error{errors.Wrap(err, "error selecting backup metadata compression")}
-		if err := backupStore.PutBackup(persistence.BackupInfo{Name: backup.Name, Log: backupLog}); err != nil {
-			persistErrs = append(persistErrs, err)
-		}
-		return persistErrs
-	}
-
 	persistErrs := []error{}
 	backupJSON := new(bytes.Buffer)
 

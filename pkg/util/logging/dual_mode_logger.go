@@ -17,12 +17,13 @@ limitations under the License.
 package logging
 
 import (
-	"compress/gzip"
 	"io"
 	"os"
 
 	"github.com/cockroachdb/errors"
 	"github.com/sirupsen/logrus"
+
+	"github.com/velero-io/velero/pkg/compression"
 )
 
 // DualModeLogger is a thread safe logger interface to write logs to dual targets, one of which
@@ -41,19 +42,24 @@ type tempFileLogger struct {
 	logrus.FieldLogger
 	logger *logrus.Logger
 	file   *os.File
-	w      *gzip.Writer
+	w      io.WriteCloser
 }
 
 // NewTempFileLogger creates a DualModeLogger instance that writes logs to both Stdout and a file in the temp folder.
-func NewTempFileLogger(logLevel logrus.Level, logFormat Format, hook *LogHook, fields logrus.Fields) (DualModeLogger, error) {
+func NewTempFileLogger(logLevel logrus.Level, logFormat Format, hook *LogHook, fields logrus.Fields, compressor compression.Factory) (DualModeLogger, error) {
 	file, err := os.CreateTemp("", "")
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating temp file")
 	}
 
-	w := gzip.NewWriter(file)
-
 	logger := DefaultLogger(logLevel, logFormat)
+
+	w, err := compressor.NewWriter(file)
+	if err != nil {
+		closeAndRemoveFile(file, logger)
+		return nil, errors.Wrap(err, "error creating compression writer")
+	}
+
 	logger.Out = io.MultiWriter(os.Stdout, w)
 
 	if hook != nil {
@@ -72,7 +78,7 @@ func (p *tempFileLogger) DoneForPersist(log logrus.FieldLogger) {
 	p.logger.SetOutput(os.Stdout)
 
 	if err := p.w.Close(); err != nil {
-		log.WithError(err).Warn("error closing gzip writer")
+		log.WithError(err).Warn("error closing compression writer")
 	}
 }
 
