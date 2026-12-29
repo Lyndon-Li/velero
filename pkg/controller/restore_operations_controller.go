@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/constant"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/itemoperationmap"
@@ -38,6 +39,7 @@ import (
 	"github.com/velero-io/velero/pkg/persistence"
 	"github.com/velero-io/velero/pkg/plugin/clientmgmt"
 	"github.com/velero-io/velero/pkg/util/kube"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 const (
@@ -136,7 +138,7 @@ func (r *restoreOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if err != nil {
 		log.Warnf("Cannot check progress on Restore operations because backup info is unavailable %s; marking restore FinalizingPartiallyFailed", err.Error())
 		restore.Status.Phase = velerov1api.RestorePhaseFinalizingPartiallyFailed
-		err2 := r.updateRestoreAndOperationsJSON(ctx, original, restore, nil, &itemoperationmap.OperationsForRestore{ErrsSinceUpdate: []string{err.Error()}}, false, false)
+		err2 := r.updateRestoreAndOperationsJSON(ctx, original, restore, nil, &itemoperationmap.OperationsForRestore{ErrsSinceUpdate: []string{err.Error()}}, false, false, nil)
 		if err2 != nil {
 			log.WithError(err2).Error("error updating Restore")
 		}
@@ -150,9 +152,14 @@ func (r *restoreOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, errors.Wrap(err, "error getting backup store")
 	}
 
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
+	if err != nil {
+		return ctrl.Result{}, errors.Wrap(err, "error selecting restore item operations compression")
+	}
+
 	operations, err := r.itemOperationsMap.GetOperationsForRestore(backupStore, restore.Name)
 	if err != nil {
-		err2 := r.updateRestoreAndOperationsJSON(ctx, original, restore, backupStore, &itemoperationmap.OperationsForRestore{ErrsSinceUpdate: []string{err.Error()}}, false, false)
+		err2 := r.updateRestoreAndOperationsJSON(ctx, original, restore, backupStore, &itemoperationmap.OperationsForRestore{ErrsSinceUpdate: []string{err.Error()}}, false, false, compressor)
 		if err2 != nil {
 			return ctrl.Result{}, errors.Wrap(err2, "error updating Restore")
 		}
@@ -189,7 +196,7 @@ func (r *restoreOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Re
 			restore.Status.Phase = velerov1api.RestorePhaseFinalizingPartiallyFailed
 		}
 	}
-	err = r.updateRestoreAndOperationsJSON(ctx, original, restore, backupStore, operations, changes, completionChanges)
+	err = r.updateRestoreAndOperationsJSON(ctx, original, restore, backupStore, operations, changes, completionChanges, compressor)
 	if err != nil {
 		return ctrl.Result{}, errors.Wrap(err, "error updating Restore")
 	}
@@ -208,7 +215,8 @@ func (r *restoreOperationsReconciler) updateRestoreAndOperationsJSON(
 	backupStore persistence.BackupStore,
 	operations *itemoperationmap.OperationsForRestore,
 	changes bool,
-	completionChanges bool) error {
+	completionChanges bool,
+	compressor compression.Factory) error {
 	if len(operations.ErrsSinceUpdate) > 0 {
 		// FIXME: download/upload results
 		r.logger.WithField("restore", restore.Name).Infof("Restore has %d errors", len(operations.ErrsSinceUpdate))
@@ -230,7 +238,7 @@ func (r *restoreOperationsReconciler) updateRestoreAndOperationsJSON(
 		restore.Status.Phase == velerov1api.RestorePhaseFinalizingPartiallyFailed {
 		// update file store
 		if backupStore != nil {
-			if err := r.itemOperationsMap.UploadProgressAndPutOperationsForRestore(backupStore, operations, restore.Name); err != nil {
+			if err := r.itemOperationsMap.UploadProgressAndPutOperationsForRestore(backupStore, operations, restore.Name, compressor); err != nil {
 				removeIfComplete = false
 				return err
 			}

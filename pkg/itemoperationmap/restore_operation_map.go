@@ -22,6 +22,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/persistence"
 	"github.com/velero-io/velero/pkg/util/encode"
@@ -80,14 +81,15 @@ func (m *RestoreItemOperationsMap) DeleteOperationsForRestore(restoreName string
 func (m *RestoreItemOperationsMap) UploadProgressAndPutOperationsForRestore(
 	backupStore persistence.BackupStore,
 	operations *OperationsForRestore,
-	restoreName string) error {
+	restoreName string,
+	compressor compression.Factory) error {
 	m.opsLock.Lock()
 	defer m.opsLock.Unlock()
 
 	if operations == nil {
 		return errors.New("nil operations passed in")
 	}
-	if err := operations.uploadProgress(backupStore, restoreName); err != nil {
+	if err := operations.uploadProgress(backupStore, restoreName, compressor); err != nil {
 		return err
 	}
 	m.opsMap[restoreName] = operations
@@ -96,7 +98,7 @@ func (m *RestoreItemOperationsMap) UploadProgressAndPutOperationsForRestore(
 
 // UpdateForRestore will upload the item operations for this restore to
 // the object store, if it has changes not yet uploaded
-func (m *RestoreItemOperationsMap) UpdateForRestore(backupStore persistence.BackupStore, restoreName string) error {
+func (m *RestoreItemOperationsMap) UpdateForRestore(backupStore persistence.BackupStore, restoreName string, compressor compression.Factory) error {
 	// lock operations map
 	m.opsLock.Lock()
 	defer m.opsLock.Unlock()
@@ -107,7 +109,7 @@ func (m *RestoreItemOperationsMap) UpdateForRestore(backupStore persistence.Back
 	if !ok || (!operations.ChangesSinceUpdate && len(operations.ErrsSinceUpdate) == 0) {
 		return nil
 	}
-	if err := operations.uploadProgress(backupStore, restoreName); err != nil {
+	if err := operations.uploadProgress(backupStore, restoreName, compressor); err != nil {
 		return err
 	}
 	return nil
@@ -148,10 +150,10 @@ func (m *OperationsForRestore) DeepCopyInto(out *OperationsForRestore) {
 	}
 }
 
-func (m *OperationsForRestore) uploadProgress(backupStore persistence.BackupStore, restoreName string) error {
+func (m *OperationsForRestore) uploadProgress(backupStore persistence.BackupStore, restoreName string, compressor compression.Factory) error {
 	if len(m.Operations) > 0 {
 		var restoreItemOperations *bytes.Buffer
-		restoreItemOperations, errs := encode.ToJSONGzip(m.Operations, "restore item operations list")
+		restoreItemOperations, errs := encode.ToJSONZip(m.Operations, "restore item operations list", compressor)
 		if errs != nil {
 			return errors.Wrap(errs[0], "error encoding item operations json")
 		}

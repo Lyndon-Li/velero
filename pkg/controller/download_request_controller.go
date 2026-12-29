@@ -31,11 +31,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/constant"
 	"github.com/velero-io/velero/pkg/itemoperationmap"
 	"github.com/velero-io/velero/pkg/persistence"
 	"github.com/velero-io/velero/pkg/plugin/clientmgmt"
 	"github.com/velero-io/velero/pkg/util/kube"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 const (
@@ -211,19 +213,24 @@ func (r *downloadRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			return ctrl.Result{}, nil
 		}
 
+		compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(location))
+		if err != nil {
+			return ctrl.Result{}, errors.Wrap(err, "error selecting download compression")
+		}
+
 		// If this is a request for backup item operations, force upload of in-memory operations that
 		// are not yet uploaded (if there are any)
 		if downloadRequest.Spec.Target.Kind == velerov1api.DownloadTargetKindBackupItemOperations &&
 			r.backupItemOperationsMap != nil {
 			// ignore errors here. If we can't upload anything here, process the download as usual
-			_ = r.backupItemOperationsMap.UpdateForBackup(backupStore, backupName)
+			_ = r.backupItemOperationsMap.UpdateForBackup(backupStore, backupName, compressor)
 		}
 		// If this is a request for restore item operations, force upload of in-memory operations that
 		// are not yet uploaded (if there are any)
 		if downloadRequest.Spec.Target.Kind == velerov1api.DownloadTargetKindRestoreItemOperations &&
 			r.restoreItemOperationsMap != nil {
 			// ignore errors here. If we can't upload anything here, process the download as usual
-			_ = r.restoreItemOperationsMap.UpdateForRestore(backupStore, downloadRequest.Spec.Target.Name)
+			_ = r.restoreItemOperationsMap.UpdateForRestore(backupStore, downloadRequest.Spec.Target.Name, compressor)
 		}
 
 		if downloadRequest.Status.DownloadURL, err = backupStore.GetDownloadURL(downloadRequest.Spec.Target); err != nil {

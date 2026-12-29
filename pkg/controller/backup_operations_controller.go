@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/constant"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/itemoperationmap"
@@ -43,6 +44,7 @@ import (
 	"github.com/velero-io/velero/pkg/plugin/clientmgmt"
 	"github.com/velero-io/velero/pkg/util/encode"
 	"github.com/velero-io/velero/pkg/util/kube"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 const (
@@ -147,7 +149,7 @@ func (c *backupOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			log.Warnf("Cannot check progress on Backup operations because backup storage location %s could not be retrieved: %s; marking backup PartiallyFailed", backup.Spec.StorageLocation, err.Error())
 			backup.Status.Phase = velerov1api.BackupPhasePartiallyFailed
 		}
-		err2 := c.updateBackupAndOperationsJSON(ctx, original, backup, nil, &itemoperationmap.OperationsForBackup{ErrsSinceUpdate: []string{err.Error()}}, false, false)
+		err2 := c.updateBackupAndOperationsJSON(ctx, original, backup, nil, &itemoperationmap.OperationsForBackup{ErrsSinceUpdate: []string{err.Error()}}, false, false, nil)
 		if err2 != nil {
 			log.WithError(err2).Error("error updating Backup")
 		}
@@ -158,7 +160,7 @@ func (c *backupOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		log.Infof("Cannot check progress on Backup operations because backup storage location %s is currently in read-only mode; marking backup PartiallyFailed", loc.Name)
 		backup.Status.Phase = velerov1api.BackupPhasePartiallyFailed
 
-		err := c.updateBackupAndOperationsJSON(ctx, original, backup, nil, &itemoperationmap.OperationsForBackup{ErrsSinceUpdate: []string{"BSL is read-only"}}, false, false)
+		err := c.updateBackupAndOperationsJSON(ctx, original, backup, nil, &itemoperationmap.OperationsForBackup{ErrsSinceUpdate: []string{"BSL is read-only"}}, false, false, nil)
 		if err != nil {
 			log.WithError(err).Error("error updating Backup")
 		}
@@ -172,9 +174,14 @@ func (c *backupOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, errors.Wrap(err, "error getting backup store")
 	}
 
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(loc))
+	if err != nil {
+		return ctrl.Result{}, errors.Wrap(err, "error selecting backup item operations compression")
+	}
+
 	operations, err := c.itemOperationsMap.GetOperationsForBackup(backupStore, backup.Name)
 	if err != nil {
-		err2 := c.updateBackupAndOperationsJSON(ctx, original, backup, backupStore, &itemoperationmap.OperationsForBackup{ErrsSinceUpdate: []string{err.Error()}}, false, false)
+		err2 := c.updateBackupAndOperationsJSON(ctx, original, backup, backupStore, &itemoperationmap.OperationsForBackup{ErrsSinceUpdate: []string{err.Error()}}, false, false, compressor)
 		if err2 != nil {
 			return ctrl.Result{}, errors.Wrap(err2, "error updating Backup")
 		}
@@ -211,7 +218,7 @@ func (c *backupOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Req
 			backup.Status.Phase = velerov1api.BackupPhaseFinalizingPartiallyFailed
 		}
 	}
-	err = c.updateBackupAndOperationsJSON(ctx, original, backup, backupStore, operations, changes, completionChanges)
+	err = c.updateBackupAndOperationsJSON(ctx, original, backup, backupStore, operations, changes, completionChanges, compressor)
 	if err != nil {
 		return ctrl.Result{}, errors.Wrap(err, "error updating Backup")
 	}
@@ -224,7 +231,8 @@ func (c *backupOperationsReconciler) updateBackupAndOperationsJSON(
 	backupStore persistence.BackupStore,
 	operations *itemoperationmap.OperationsForBackup,
 	changes bool,
-	completionChanges bool) error {
+	completionChanges bool,
+	compressor compression.Factory) error {
 	backupScheduleName := backup.GetLabels()[velerov1api.ScheduleNameLabel]
 
 	if len(operations.ErrsSinceUpdate) > 0 {
@@ -262,7 +270,7 @@ func (c *backupOperationsReconciler) updateBackupAndOperationsJSON(
 				removeIfComplete = false
 				return errors.Wrap(err, "error uploading backup json")
 			}
-			if err := c.itemOperationsMap.UploadProgressAndPutOperationsForBackup(backupStore, operations, backup.Name); err != nil {
+			if err := c.itemOperationsMap.UploadProgressAndPutOperationsForBackup(backupStore, operations, backup.Name, compressor); err != nil {
 				removeIfComplete = false
 				return err
 			}

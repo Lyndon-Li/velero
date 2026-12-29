@@ -17,7 +17,6 @@ limitations under the License.
 package persistence
 
 import (
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -35,10 +34,12 @@ import (
 	"github.com/velero-io/velero/internal/credentials"
 	"github.com/velero-io/velero/internal/volume"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/plugin/velero"
 	"github.com/velero-io/velero/pkg/util"
 	"github.com/velero-io/velero/pkg/util/results"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 type BackupInfo struct {
@@ -103,6 +104,7 @@ type objectBackupStore struct {
 	objectStore velero.ObjectStore
 	bucket      string
 	layout      *ObjectStoreLayout
+	compressor  compression.Factory
 	logger      logrus.FieldLogger
 }
 
@@ -216,10 +218,17 @@ func (b *objectBackupStoreGetter) Get(location *velerov1api.BackupStorageLocatio
 		"prefix": prefix,
 	}))
 
+	storageFormat := veleroutil.GetBSLStorageFormat(location)
+	compressor, err := compression.NewFactory(storageFormat)
+	if err != nil {
+		return nil, errors.Wrapf(err, "error initializing compressor")
+	}
+
 	return &objectBackupStore{
 		objectStore: objectStore,
 		bucket:      bucket,
 		layout:      NewObjectStoreLayout(prefix),
+		compressor:  compressor,
 		logger:      log,
 	}, nil
 }
@@ -367,7 +376,7 @@ func (s *objectBackupStore) GetBackupVolumeSnapshots(name string) ([]*volume.Sna
 	defer res.Close()
 
 	var volumeSnapshots []*volume.Snapshot
-	if err := decodeObjectList(res, &volumeSnapshots); err != nil {
+	if err := decodeObjectList(res, &volumeSnapshots, s.compressor); err != nil {
 		return nil, err
 	}
 
@@ -388,7 +397,7 @@ func (s *objectBackupStore) GetBackupItemOperations(name string) ([]*itemoperati
 	defer res.Close()
 
 	var backupItemOperations []*itemoperation.BackupOperation
-	if err := decodeObjectList(res, &backupItemOperations); err != nil {
+	if err := decodeObjectList(res, &backupItemOperations, s.compressor); err != nil {
 		return nil, err
 	}
 
@@ -409,7 +418,7 @@ func (s *objectBackupStore) GetRestoreItemOperations(name string) ([]*itemoperat
 	defer res.Close()
 
 	var restoreItemOperations []*itemoperation.RestoreOperation
-	if err := decodeObjectList(res, &restoreItemOperations); err != nil {
+	if err := decodeObjectList(res, &restoreItemOperations, s.compressor); err != nil {
 		return nil, err
 	}
 
@@ -430,16 +439,15 @@ func tryGet(objectStore velero.ObjectStore, bucket, key string) (io.ReadCloser, 
 	return objectStore.GetObject(bucket, key)
 }
 
-// decode extracts a .json.gz file reader into the object pointed to
-// by 'into'.
-func decode(jsongzReader io.Reader, into any) error {
-	gzr, err := gzip.NewReader(jsongzReader)
+// decode reads compressed JSON into the object pointed to by into.
+func decode(reader io.Reader, into any, compressor compression.Factory) error {
+	cr, err := compressor.NewReader(reader)
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	defer gzr.Close()
+	defer cr.Close()
 
-	limitReader := io.LimitReader(gzr, maxDecompressedSize)
+	limitReader := io.LimitReader(cr, maxDecompressedSize)
 
 	if err := json.NewDecoder(limitReader).Decode(into); err != nil {
 		return errors.Wrap(err, "error decoding object data")
@@ -450,8 +458,8 @@ func decode(jsongzReader io.Reader, into any) error {
 
 // decodeObjectList decodes an object-store JSON list and removes null entries.
 // Callers receive only non-nil objects, in their original order.
-func decodeObjectList[T any](reader io.Reader, into *[]*T) error {
-	if err := decode(reader, into); err != nil {
+func decodeObjectList[T any](reader io.Reader, into *[]*T, compressor compression.Factory) error {
+	if err := decode(reader, into, compressor); err != nil {
 		return err
 	}
 	*into = slices.DeleteFunc(*into, func(item *T) bool {
@@ -472,7 +480,7 @@ func (s *objectBackupStore) GetCSIVolumeSnapshotClasses(name string) ([]*snapsho
 	defer res.Close()
 
 	var csiVSClasses []*snapshotv1api.VolumeSnapshotClass
-	if err := decodeObjectList(res, &csiVSClasses); err != nil {
+	if err := decodeObjectList(res, &csiVSClasses, s.compressor); err != nil {
 		return nil, err
 	}
 	return csiVSClasses, nil
@@ -490,7 +498,7 @@ func (s *objectBackupStore) GetCSIVolumeSnapshots(name string) ([]*snapshotv1api
 	defer res.Close()
 
 	var csiSnaps []*snapshotv1api.VolumeSnapshot
-	if err := decodeObjectList(res, &csiSnaps); err != nil {
+	if err := decodeObjectList(res, &csiSnaps, s.compressor); err != nil {
 		return nil, err
 	}
 	return csiSnaps, nil
@@ -508,7 +516,7 @@ func (s *objectBackupStore) GetCSIVolumeSnapshotContents(name string) ([]*snapsh
 	defer res.Close()
 
 	var snapConts []*snapshotv1api.VolumeSnapshotContent
-	if err := decodeObjectList(res, &snapConts); err != nil {
+	if err := decodeObjectList(res, &snapConts, s.compressor); err != nil {
 		return nil, err
 	}
 	return snapConts, nil
@@ -528,7 +536,7 @@ func (s *objectBackupStore) GetPodVolumeBackups(name string) ([]*velerov1api.Pod
 	defer res.Close()
 
 	var podVolumeBackups []*velerov1api.PodVolumeBackup
-	if err := decodeObjectList(res, &podVolumeBackups); err != nil {
+	if err := decodeObjectList(res, &podVolumeBackups, s.compressor); err != nil {
 		return nil, err
 	}
 
@@ -547,7 +555,7 @@ func (s *objectBackupStore) GetBackupVolumeInfos(name string) ([]*volume.BackupV
 	}
 	defer res.Close()
 
-	if err := decodeObjectList(res, &volumeInfos); err != nil {
+	if err := decodeObjectList(res, &volumeInfos, s.compressor); err != nil {
 		return volumeInfos, err
 	}
 
@@ -570,7 +578,7 @@ func (s *objectBackupStore) GetRestoreResults(name string) (map[string]results.R
 	}
 	defer res.Close()
 
-	if err := decode(res, &results); err != nil {
+	if err := decode(res, &results, s.compressor); err != nil {
 		return results, err
 	}
 
@@ -655,7 +663,7 @@ func (s *objectBackupStore) GetRestoreVolumeInfos(name string) ([]*volume.Restor
 	}
 	defer res.Close()
 
-	if err := decodeObjectList(res, &volumeInfos); err != nil {
+	if err := decodeObjectList(res, &volumeInfos, s.compressor); err != nil {
 		return volumeInfos, err
 	}
 
@@ -716,7 +724,7 @@ func (s *objectBackupStore) GetRestoredResourceList(name string) (map[string][]s
 	}
 	defer res.Close()
 
-	if err := decode(res, &list); err != nil {
+	if err := decode(res, &list, s.compressor); err != nil {
 		return list, err
 	}
 

@@ -18,7 +18,6 @@ package encode
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 
 	v1 "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/util"
 )
 
@@ -77,20 +77,24 @@ func EncoderFor(format string, obj runtime.Object) (runtime.Encoder, error) {
 	return encoder, nil
 }
 
-// ToJSONGzip takes arbitrary Go data and encodes it to GZip compressed JSON in a buffer, as well as a description of the data to put into an error should encoding fail.
-func ToJSONGzip(data any, desc string) (*bytes.Buffer, []error) {
+// ToJSONZip encodes data as compressed JSON using the supplied compression factory.
+// The description is included in any errors.
+func ToJSONZip(data any, desc string, compressor compression.Factory) (*bytes.Buffer, []error) {
 	buf := new(bytes.Buffer)
-	gzw := gzip.NewWriter(buf)
+	cw, err := compressor.NewWriter(buf)
+	if err != nil {
+		return nil, []error{errors.Wrapf(err, "error creating compression writer for %s", desc)}
+	}
 
-	// Since both encoding and closing the gzip writer could fail separately and both errors are useful,
+	// Since both encoding and closing the compression writer could fail separately and both errors are useful,
 	// collect both errors to report back.
 	errs := []error{}
 
-	if err := json.NewEncoder(gzw).Encode(data); err != nil {
+	if err := json.NewEncoder(cw).Encode(data); err != nil {
 		errs = append(errs, errors.Wrapf(err, "error encoding %s", desc))
 	}
-	if err := gzw.Close(); err != nil {
-		errs = append(errs, errors.Wrapf(err, "error closing gzip writer for %s", desc))
+	if err := cw.Close(); err != nil {
+		errs = append(errs, errors.Wrapf(err, "error closing compression writer for %s", desc))
 	}
 
 	if len(errs) > 0 {

@@ -48,6 +48,7 @@ import (
 	"github.com/velero-io/velero/internal/volume"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	pkgbackup "github.com/velero-io/velero/pkg/backup"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/constant"
 	"github.com/velero-io/velero/pkg/discovery"
 	"github.com/velero-io/velero/pkg/features"
@@ -1082,6 +1083,15 @@ func persistBackup(backup *pkgbackup.Request,
 	crClient kbclient.Client,
 	logger logrus.FieldLogger,
 ) []error {
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backup.StorageLocation))
+	if err != nil {
+		persistErrs := []error{errors.Wrap(err, "error selecting backup metadata compression")}
+		if err := backupStore.PutBackup(persistence.BackupInfo{Name: backup.Name, Log: backupLog}); err != nil {
+			persistErrs = append(persistErrs, err)
+		}
+		return persistErrs
+	}
+
 	persistErrs := []error{}
 	backupJSON := new(bytes.Buffer)
 
@@ -1090,46 +1100,46 @@ func persistBackup(backup *pkgbackup.Request,
 	}
 
 	// Velero-native volume snapshots (as opposed to CSI ones)
-	nativeVolumeSnapshots, errs := encode.ToJSONGzip(backup.VolumeSnapshots.Get(), "native volumesnapshots list")
+	nativeVolumeSnapshots, errs := encode.ToJSONZip(backup.VolumeSnapshots.Get(), "native volumesnapshots list", compressor)
 	if errs != nil {
 		persistErrs = append(persistErrs, errs...)
 	}
 
 	var backupItemOperations *bytes.Buffer
-	backupItemOperations, errs = encode.ToJSONGzip(backup.GetItemOperationsList(), "backup item operations list")
+	backupItemOperations, errs = encode.ToJSONZip(backup.GetItemOperationsList(), "backup item operations list", compressor)
 	if errs != nil {
 		persistErrs = append(persistErrs, errs...)
 	}
 
-	podVolumeBackups, errs := encode.ToJSONGzip(backup.PodVolumeBackups, "pod volume backups list")
+	podVolumeBackups, errs := encode.ToJSONZip(backup.PodVolumeBackups, "pod volume backups list", compressor)
 	if errs != nil {
 		persistErrs = append(persistErrs, errs...)
 	}
 
-	csiSnapshotClassesJSON, errs := encode.ToJSONGzip(csiVolumeSnapshotClasses, "csi volume snapshot classes list")
+	csiSnapshotClassesJSON, errs := encode.ToJSONZip(csiVolumeSnapshotClasses, "csi volume snapshot classes list", compressor)
 	if errs != nil {
 		persistErrs = append(persistErrs, errs...)
 	}
 
-	backupResourceList, errs := encode.ToJSONGzip(backup.BackupResourceList(), "backup resources list")
+	backupResourceList, errs := encode.ToJSONZip(backup.BackupResourceList(), "backup resources list", compressor)
 	if errs != nil {
 		persistErrs = append(persistErrs, errs...)
 	}
 
-	backupResult, errs := encode.ToJSONGzip(results, "backup results")
+	backupResult, errs := encode.ToJSONZip(results, "backup results", compressor)
 	if errs != nil {
 		persistErrs = append(persistErrs, errs...)
 	}
 
 	backup.FillVolumesInformation()
 
-	volumeInfoJSON, errs := encode.ToJSONGzip(backup.VolumesInformation.Result(
+	volumeInfoJSON, errs := encode.ToJSONZip(backup.VolumesInformation.Result(
 		csiVolumeSnapshots,
 		csiVolumeSnapshotContents,
 		csiVolumeSnapshotClasses,
 		crClient,
 		logger,
-	), "backup volumes information")
+	), "backup volumes information", compressor)
 	if errs != nil {
 		persistErrs = append(persistErrs, errs...)
 	}

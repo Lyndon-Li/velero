@@ -212,6 +212,22 @@ func TestFailedPhaseAlwaysCarriesAMessage(t *testing.T) {
 	assert.NotEmpty(t, got.Status.Message)
 }
 
+func TestDownloadRequestReturnsCompressionSetupError(t *testing.T) {
+	harness := newDownloadRequestHarness(t,
+		velerov1api.DownloadTargetKindBackupLog, velerov1api.BackupPhaseCompleted)
+	location := &velerov1api.BackupStorageLocation{}
+	require.NoError(t, harness.client.Get(t.Context(), kbclient.ObjectKey{
+		Namespace: velerov1api.DefaultNamespace, Name: "a-location",
+	}, location))
+	location.Spec.StorageFormat = "unsupported"
+	require.NoError(t, harness.client.Update(t.Context(), location))
+
+	_, err := harness.r.Reconcile(t.Context(), ctrl.Request{NamespacedName: kbclient.ObjectKey{
+		Namespace: velerov1api.DefaultNamespace, Name: harness.reqName,
+	}})
+	require.ErrorContains(t, err, "error selecting download compression")
+}
+
 // downloadRequestHarness builds the smallest cluster a DownloadRequest reconcile needs:
 // the request, its backup, and a storage location whose store returns a URL.
 type downloadRequestHarness struct {

@@ -38,6 +38,7 @@ import (
 	"github.com/velero-io/velero/internal/volume"
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/builder"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/kuberesource"
 	"github.com/velero-io/velero/pkg/plugin/velero"
@@ -640,6 +641,37 @@ func TestGetRestoreItemOperations(t *testing.T) {
 	res, err = harness.GetRestoreItemOperations("test-restore")
 	require.NoError(t, err)
 	assert.Equal(t, operations, res)
+}
+
+func TestBackupItemOperationsStorageFormat(t *testing.T) {
+	for _, tc := range []struct {
+		format velerov1api.StorageFormat
+		magic  []byte
+	}{
+		{format: velerov1api.BackupStorageFormat10, magic: []byte{0x1f, 0x8b}},
+		{format: velerov1api.BackupStorageFormat20, magic: []byte{0x28, 0xb5, 0x2f, 0xfd}},
+	} {
+		t.Run(string(tc.format), func(t *testing.T) {
+			const backupName = "test-backup"
+			location := builder.ForBackupStorageLocation("", "").Provider("provider").Bucket("bucket").Result()
+			location.Spec.StorageFormat = tc.format
+			getter := NewObjectBackupStoreGetter(velerotest.NewFakeCredentialsFileStore("", nil))
+			store, err := getter.Get(location, objectStoreGetter{"provider": newInMemoryObjectStore("bucket")}, velerotest.NewLogger())
+			require.NoError(t, err)
+
+			operations := []*itemoperation.BackupOperation{{Spec: itemoperation.BackupOperationSpec{BackupName: backupName}}}
+			compressor, err := compression.NewFactory(tc.format)
+			require.NoError(t, err)
+			buf, errs := encode.ToJSONZip(operations, "backup item operations list", compressor)
+			require.Empty(t, errs)
+			require.True(t, bytes.HasPrefix(buf.Bytes(), tc.magic))
+			require.NoError(t, store.PutBackupItemOperations(backupName, buf))
+
+			got, err := store.GetBackupItemOperations(backupName)
+			require.NoError(t, err)
+			require.Equal(t, operations, got)
+		})
+	}
 }
 
 func TestGetBackupContents(t *testing.T) {

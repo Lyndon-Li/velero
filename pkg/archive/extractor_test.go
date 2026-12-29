@@ -67,7 +67,7 @@ func TestUnzipAndExtractBackup(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), &velerov1api.BackupStorageLocation{})
+			ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), velerov1api.BackupStorageFormat10)
 			var fileName string
 			var err error
 			if tc.IsTarball {
@@ -107,10 +107,7 @@ func TestUnzipAndExtractBackupZstd(t *testing.T) {
 	require.NoError(t, zw.Close())
 
 	fs := test.NewFakeFileSystem()
-	location := &velerov1api.BackupStorageLocation{
-		Spec: velerov1api.BackupStorageLocationSpec{StorageFormat: velerov1api.BackupStorageFormat20},
-	}
-	dir, err := NewExtractor(test.NewLogger(), fs, location).UnzipAndExtractBackup(&backup)
+	dir, err := NewExtractor(test.NewLogger(), fs, velerov1api.BackupStorageFormat20).UnzipAndExtractBackup(&backup)
 	require.NoError(t, err)
 	extracted, err := fs.ReadFile(filepath.Join(dir, name))
 	require.NoError(t, err)
@@ -118,7 +115,7 @@ func TestUnzipAndExtractBackupZstd(t *testing.T) {
 }
 
 func TestUnzipAndExtractBackupRejectsPathTraversal(t *testing.T) {
-	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), nil)
+	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), velerov1api.BackupStorageFormat10)
 
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
@@ -145,7 +142,7 @@ func TestUnzipAndExtractBackupRejectsPathTraversal(t *testing.T) {
 func TestUnzipAndExtractBackupRejectsLargeFile(t *testing.T) {
 	SetMaxExtractionSize(1024)
 	defer SetMaxExtractionSize(16 * 1024 * 1024 * 1024)
-	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), nil)
+	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), velerov1api.BackupStorageFormat10)
 
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
@@ -173,7 +170,7 @@ func TestUnzipAndExtractBackupRejectsLargeFile(t *testing.T) {
 func TestUnzipAndExtractBackupRejectsManySmallFiles(t *testing.T) {
 	SetMaxExtractionSize(1024)
 	defer SetMaxExtractionSize(16 * 1024 * 1024 * 1024)
-	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), nil)
+	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), velerov1api.BackupStorageFormat10)
 
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)

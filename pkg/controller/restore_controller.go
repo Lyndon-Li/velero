@@ -46,6 +46,7 @@ import (
 	"github.com/velero-io/velero/internal/resourcepolicies"
 	"github.com/velero-io/velero/internal/volume"
 	api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/constant"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/label"
@@ -761,7 +762,10 @@ func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *ap
 		r.logger.WithError(err).Error("Error uploading restored resource list to backup storage")
 	}
 
-	if err := putOperationsForRestore(restore, *restoreReq.GetItemOperationsList(), backupStore); err != nil {
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
+	if err != nil {
+		r.logger.WithError(err).Error("Error selecting restore item operations compression")
+	} else if err := putOperationsForRestore(restore, *restoreReq.GetItemOperationsList(), backupStore, compressor); err != nil {
 		r.logger.WithError(err).Error("Error uploading restore item action operation resource list to backup storage")
 	}
 
@@ -890,17 +894,20 @@ func putRestoredResourceList(restore *api.Restore, list map[string][]string, bac
 	return nil
 }
 
-func putOperationsForRestore(restore *api.Restore, operations []*itemoperation.RestoreOperation, backupStore persistence.BackupStore) error {
+func putOperationsForRestore(restore *api.Restore, operations []*itemoperation.RestoreOperation, backupStore persistence.BackupStore, compressor compression.Factory) error {
 	buf := new(bytes.Buffer)
-	gzw := gzip.NewWriter(buf)
-	defer gzw.Close()
+	cw, err := compressor.NewWriter(buf)
+	if err != nil {
+		return errors.Wrap(err, "error creating compression writer")
+	}
+	defer cw.Close()
 
-	if err := json.NewEncoder(gzw).Encode(operations); err != nil {
+	if err := json.NewEncoder(cw).Encode(operations); err != nil {
 		return errors.Wrap(err, "error encoding restore item operations list to JSON")
 	}
 
-	if err := gzw.Close(); err != nil {
-		return errors.Wrap(err, "error closing gzip writer")
+	if err := cw.Close(); err != nil {
+		return errors.Wrap(err, "error closing compression writer")
 	}
 
 	if err := backupStore.PutRestoreItemOperations(restore.Name, buf); err != nil {
