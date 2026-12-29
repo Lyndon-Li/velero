@@ -56,7 +56,22 @@ type BackupStorageLocationSpec struct {
 	// +optional
 	// +nullable
 	ValidationFrequency *metav1.Duration `json:"validationFrequency,omitempty"`
+
+	// StorageFormat specifies the backup storage format version for this location.
+	// If omitted, defaults to "1.0.0"
+	// +optional
+	// +kubebuilder:default:="1.0.0"
+	StorageFormat StorageFormat `json:"storageFormat,omitempty"`
 }
+
+// StorageFormat represents the backup storage format version.
+// +kubebuilder:validation:Enum="1.0.0";"2.0.0"
+type StorageFormat string
+
+const (
+	BackupStorageFormat10 StorageFormat = "1.0.0"
+	BackupStorageFormat20 StorageFormat = "2.0.0"
+)
 
 // BackupStorageLocationStatus defines the observed state of BackupStorageLocation
 type BackupStorageLocationStatus struct {
