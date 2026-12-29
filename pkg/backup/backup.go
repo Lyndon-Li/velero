@@ -19,7 +19,6 @@ package backup
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -52,6 +51,7 @@ import (
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	velerov2alpha1 "github.com/velero-io/velero/pkg/apis/velero/v2alpha1"
 	"github.com/velero-io/velero/pkg/client"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/discovery"
 	"github.com/velero-io/velero/pkg/itemblock"
 	"github.com/velero-io/velero/pkg/itemoperation"
@@ -68,6 +68,7 @@ import (
 	"github.com/velero-io/velero/pkg/util/boolptr"
 	"github.com/velero-io/velero/pkg/util/collections"
 	"github.com/velero-io/velero/pkg/util/kube"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 // BackupVersion is the current backup major version for Velero.
@@ -262,7 +263,7 @@ type VolumeSnapshotterGetter interface {
 	GetVolumeSnapshotter(name string) (vsv1.VolumeSnapshotter, error)
 }
 
-// Backup backs up the items specified in the Backup, placing them in a gzip-compressed tar file
+// Backup backs up the items specified in the Backup, placing them in a compressed tar file
 // written to backupFile. The finalized velerov1api.Backup is written to metadata. Any error that represents
 // a complete backup failure is returned. Errors that constitute partial failures (i.e. failures to
 // back up individual resources that don't prevent the backup from continuing to be processed) are logged
@@ -282,17 +283,26 @@ func (kb *kubernetesBackupper) BackupWithResolvers(
 	itemBlockActionResolver framework.ItemBlockActionResolver,
 	volumeSnapshotterGetter VolumeSnapshotterGetter,
 ) error {
-	gzippedData := gzip.NewWriter(backupFile)
-	defer gzippedData.Close()
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backupRequest.StorageLocation))
+	if err != nil {
+		log.WithError(err).Errorf("Failed to get compressor")
+		return err
+	}
 
-	tw := NewTarWriter(tar.NewWriter(gzippedData))
+	cw, err := compressor.NewWriter(backupFile)
+	if err != nil {
+		log.WithError(err).Errorf("Failed to create compressor writer")
+		return err
+	}
+	defer cw.Close()
+
+	tw := NewTarWriter(tar.NewWriter(cw))
 	defer tw.Close()
 
 	log.Info("Writing backup version file")
 	if err := kb.writeBackupVersion(tw); err != nil {
 		return errors.WithStack(err)
 	}
-	var err error
 	backupRequest.NamespaceIncludesExcludes, err = getNamespaceIncludesExcludes(backupRequest.Backup, kb.kbClient)
 	if err != nil {
 		log.WithError(err).Errorf("error getting namespace includes/excludes")
@@ -1108,18 +1118,30 @@ func (kb *kubernetesBackupper) FinalizeBackup(
 	asyncBIAOperations []*itemoperation.BackupOperation,
 	backupStore persistence.BackupStore,
 ) error {
-	gzw := gzip.NewWriter(outBackupFile)
-	defer gzw.Close()
-	tw := NewTarWriter(tar.NewWriter(gzw))
-	defer tw.Close()
-
-	gzr, err := gzip.NewReader(inBackupFile)
+	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backupRequest.StorageLocation))
 	if err != nil {
-		log.Infof("error creating gzip reader: %v", err)
+		log.WithError(err).Errorf("Failed to get compressor")
 		return err
 	}
-	defer gzr.Close()
-	tr := tar.NewReader(gzr)
+
+	cw, err := compressor.NewWriter(outBackupFile)
+	if err != nil {
+		log.WithError(err).Errorf("Failed to create compression writer")
+		return err
+	}
+	defer cw.Close()
+
+	tw := NewTarWriter(tar.NewWriter(cw))
+	defer tw.Close()
+
+	cr, err := compressor.NewReader(inBackupFile)
+	if err != nil {
+		log.WithError(err).Errorf("Failed to create compression reader")
+		return err
+	}
+	defer cr.Close()
+
+	tr := tar.NewReader(cr)
 
 	backupRequest.ResolvedActions, err = backupItemActionResolver.ResolveActions(kb.discoveryHelper, log)
 	if err != nil {
@@ -1234,7 +1256,7 @@ func (kb *kubernetesBackupper) FinalizeBackup(
 		return err
 	}
 
-	if err := putVolumeInfos(backupRequest.Name, volumeInfos, backupStore); err != nil {
+	if err := putVolumeInfos(backupRequest.Name, volumeInfos, backupStore, compressor); err != nil {
 		log.WithError(err).Errorf("fail to put the VolumeInfos for backup %s", backupRequest.Name)
 		return err
 	}
@@ -1377,17 +1399,21 @@ func putVolumeInfos(
 	backupName string,
 	volumeInfos []*volume.BackupVolumeInfo,
 	backupStore persistence.BackupStore,
+	compressor compression.Factory,
 ) error {
 	backupVolumeInfoBuf := new(bytes.Buffer)
-	gzw := gzip.NewWriter(backupVolumeInfoBuf)
-	defer gzw.Close()
+	compressed, err := compressor.NewWriter(backupVolumeInfoBuf)
+	if err != nil {
+		return errors.Wrap(err, "error creating backup volume info compression writer")
+	}
+	defer compressed.Close()
 
-	if err := json.NewEncoder(gzw).Encode(volumeInfos); err != nil {
-		return errors.Wrap(err, "error encoding restore results to JSON")
+	if err := json.NewEncoder(compressed).Encode(volumeInfos); err != nil {
+		return errors.Wrap(err, "error encoding backup volume info to JSON")
 	}
 
-	if err := gzw.Close(); err != nil {
-		return errors.Wrap(err, "error closing gzip writer")
+	if err := compressed.Close(); err != nil {
+		return errors.Wrap(err, "error closing compression writer")
 	}
 
 	return backupStore.PutBackupVolumeInfos(backupName, backupVolumeInfoBuf)

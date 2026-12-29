@@ -32,6 +32,7 @@ import (
 
 	"github.com/cockroachdb/errors"
 	"github.com/gobwas/glob"
+	"github.com/klauspost/compress/zstd"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -52,12 +53,14 @@ import (
 	velerov2alpha1 "github.com/velero-io/velero/pkg/apis/velero/v2alpha1"
 	"github.com/velero-io/velero/pkg/builder"
 	"github.com/velero-io/velero/pkg/client"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/discovery"
 	"github.com/velero-io/velero/pkg/features"
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/kuberesource"
 	"github.com/velero-io/velero/pkg/persistence"
 	persistencemocks "github.com/velero-io/velero/pkg/persistence/mocks"
+	"github.com/velero-io/velero/pkg/plugin/framework"
 	"github.com/velero-io/velero/pkg/plugin/velero"
 	biav2 "github.com/velero-io/velero/pkg/plugin/velero/backupitemaction/v2"
 	ibav1 "github.com/velero-io/velero/pkg/plugin/velero/itemblockaction/v1"
@@ -132,6 +135,50 @@ func TestBackedUpItemsMatchesTarballContents(t *testing.T) {
 	}
 
 	assertTarballContents(t, backupFile, append(expectedFiles, "metadata/version")...)
+}
+
+func TestBackupUsesStorageLocationCompression(t *testing.T) {
+	h := newHarness(t, nil)
+	defer h.itemBlockPool.Stop()
+	h.addItems(t, test.Deployments(builder.ForDeployment("ns", "deployment").Result()))
+	req := &Request{
+		Backup: defaultBackup().Result(),
+		StorageLocation: &velerov1.BackupStorageLocation{
+			Spec: velerov1.BackupStorageLocationSpec{StorageFormat: velerov1.BackupStorageFormat20},
+		},
+		SkippedVolumeTracker: NewSkipVolumeTracker(),
+		BackedUpItems:        NewBackedUpItemsMap(),
+		WorkerPool:           &h.itemBlockPool,
+	}
+
+	var archive bytes.Buffer
+	require.NoError(t, h.backupper.Backup(h.log, req, &archive, nil, nil, nil))
+
+	decoder, err := zstd.NewReader(nil)
+	require.NoError(t, err)
+	defer decoder.Close()
+	originalTar, err := decoder.DecodeAll(archive.Bytes(), nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, originalTar)
+
+	backupStore := new(persistencemocks.BackupStore)
+	backupStore.On("GetBackupVolumeInfos", req.Name).Return([]*volume.BackupVolumeInfo{}, nil).Once()
+	backupStore.On("PutBackupVolumeInfos", req.Name, mock.Anything).Run(func(args mock.Arguments) {
+		compressed, err := io.ReadAll(args.Get(1).(io.Reader))
+		require.NoError(t, err)
+		data, err := decoder.DecodeAll(compressed, nil)
+		require.NoError(t, err)
+		require.JSONEq(t, "[]", string(data))
+	}).Return(nil).Once()
+
+	var finalized bytes.Buffer
+	require.NoError(t, h.backupper.FinalizeBackup(
+		h.log, req, &archive, &finalized, framework.NewBackupItemActionResolverV2(nil), nil, backupStore,
+	))
+	finalizedTar, err := decoder.DecodeAll(finalized.Bytes(), nil)
+	require.NoError(t, err)
+	require.Equal(t, originalTar, finalizedTar)
+	backupStore.AssertExpectations(t)
 }
 
 // TestBackupProgressIsUpdated verifies that after a backup has run, its
@@ -6190,7 +6237,9 @@ func TestPutVolumeInfos(t *testing.T) {
 
 	backupStore.On("PutBackupVolumeInfos", mock.Anything, mock.Anything).Return(nil)
 
-	require.NoError(t, putVolumeInfos(backupName, []*volume.BackupVolumeInfo{}, backupStore))
+	compressor, err := compression.NewFactory(velerov1.BackupStorageFormat10)
+	require.NoError(t, err)
+	require.NoError(t, putVolumeInfos(backupName, []*volume.BackupVolumeInfo{}, backupStore, compressor))
 }
 
 type fakeSingleObjectBackupStoreGetter struct {
