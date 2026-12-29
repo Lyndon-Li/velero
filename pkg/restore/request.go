@@ -59,6 +59,7 @@ type Request struct {
 	PodVolumeBackups              []*velerov1api.PodVolumeBackup
 	VolumeSnapshots               []*volume.Snapshot
 	BackupReader                  io.Reader
+	StorageLocation               *velerov1api.BackupStorageLocation
 	RestoredItems                 map[itemKey]restoredItemStatus
 	itemOperationsList            *[]*itemoperation.RestoreOperation
 	ResourceModifiers             *resourcemodifiers.ResourceModifiers

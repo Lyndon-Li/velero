@@ -33,12 +33,15 @@ import (
 	"github.com/velero-io/velero/pkg/discovery"
 	"github.com/velero-io/velero/pkg/plugin/velero"
 	"github.com/velero-io/velero/pkg/util/filesystem"
+
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 // Context provides the necessary environment to run DeleteItemAction plugins
 type Context struct {
 	Backup          *velerov1api.Backup
 	BackupReader    io.Reader
+	StorageLocation *velerov1api.BackupStorageLocation
 	Actions         []velero.DeleteItemAction
 	Filesystem      filesystem.Interface
 	Log             logrus.FieldLogger
@@ -60,7 +63,7 @@ func InvokeDeleteActions(ctx *Context) error {
 	}
 
 	// get items out of backup tarball into a temp directory
-	dir, err := archive.NewExtractor(ctx.Log, ctx.Filesystem).UnzipAndExtractBackup(ctx.BackupReader)
+	dir, err := archive.NewExtractor(ctx.Log, ctx.Filesystem, veleroutil.GetBSLStorageFormat(ctx.StorageLocation)).UnzipAndExtractBackup(ctx.BackupReader)
 	if err != nil {
 		return errors.Wrapf(err, "error extracting backup")
 	}

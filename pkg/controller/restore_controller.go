@@ -667,6 +667,7 @@ func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *ap
 		PodVolumeBackups:              podVolumeBackups,
 		VolumeSnapshots:               volumeSnapshots,
 		BackupReader:                  backupFile,
+		StorageLocation:               info.location,
 		ResourceModifiers:             resourceModifiers,
 		ResPolicies:                   restoreResPolicies,
 		DisableInformerCache:          r.disableInformerCache,

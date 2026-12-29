@@ -23,10 +23,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/test"
 	"github.com/velero-io/velero/pkg/util/filesystem"
 )
@@ -64,7 +67,7 @@ func TestUnzipAndExtractBackup(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem())
+			ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), &velerov1api.BackupStorageLocation{})
 			var fileName string
 			var err error
 			if tc.IsTarball {
@@ -89,8 +92,33 @@ func TestUnzipAndExtractBackup(t *testing.T) {
 	}
 }
 
+func TestUnzipAndExtractBackupZstd(t *testing.T) {
+	const name = "metadata/version"
+	const contents = "1.1.0\n"
+
+	var backup bytes.Buffer
+	zw, err := zstd.NewWriter(&backup)
+	require.NoError(t, err)
+	tw := tar.NewWriter(zw)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(contents))}))
+	_, err = io.WriteString(tw, contents)
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	require.NoError(t, zw.Close())
+
+	fs := test.NewFakeFileSystem()
+	location := &velerov1api.BackupStorageLocation{
+		Spec: velerov1api.BackupStorageLocationSpec{StorageFormat: velerov1api.BackupStorageFormat20},
+	}
+	dir, err := NewExtractor(test.NewLogger(), fs, location).UnzipAndExtractBackup(&backup)
+	require.NoError(t, err)
+	extracted, err := fs.ReadFile(filepath.Join(dir, name))
+	require.NoError(t, err)
+	require.Equal(t, contents, string(extracted))
+}
+
 func TestUnzipAndExtractBackupRejectsPathTraversal(t *testing.T) {
-	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem())
+	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), nil)
 
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
@@ -117,7 +145,7 @@ func TestUnzipAndExtractBackupRejectsPathTraversal(t *testing.T) {
 func TestUnzipAndExtractBackupRejectsLargeFile(t *testing.T) {
 	SetMaxExtractionSize(1024)
 	defer SetMaxExtractionSize(16 * 1024 * 1024 * 1024)
-	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem())
+	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), nil)
 
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
@@ -145,7 +173,7 @@ func TestUnzipAndExtractBackupRejectsLargeFile(t *testing.T) {
 func TestUnzipAndExtractBackupRejectsManySmallFiles(t *testing.T) {
 	SetMaxExtractionSize(1024)
 	defer SetMaxExtractionSize(16 * 1024 * 1024 * 1024)
-	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem())
+	ext := NewExtractor(test.NewLogger(), test.NewFakeFileSystem(), nil)
 
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)

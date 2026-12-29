@@ -293,6 +293,7 @@ func (r *backupDeletionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			deleteCtx := &delete.Context{
 				Backup:          backup,
 				BackupReader:    backupFile,
+				StorageLocation: location,
 				Actions:         actions,
 				Log:             r.logger,
 				DiscoveryHelper: r.discoveryHelper,

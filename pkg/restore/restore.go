@@ -81,6 +81,7 @@ import (
 	"github.com/velero-io/velero/pkg/util/filesystem"
 	"github.com/velero-io/velero/pkg/util/kube"
 	"github.com/velero-io/velero/pkg/util/results"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 	"github.com/velero-io/velero/pkg/util/wildcard"
 )
 
@@ -334,6 +335,7 @@ func (kr *kubernetesRestorer) RestoreWithResolvers(
 	restoreCtx := &restoreContext{
 		backup:                         req.Backup,
 		backupReader:                   req.BackupReader,
+		storageLocation:                req.StorageLocation,
 		restore:                        req.Restore,
 		resourceIncludesExcludes:       resourceIncludesExcludes,
 		resourceStatusIncludesExcludes: restoreStatusIncludesExcludes,
@@ -386,6 +388,7 @@ func (kr *kubernetesRestorer) RestoreWithResolvers(
 type restoreContext struct {
 	backup                         *velerov1api.Backup
 	backupReader                   io.Reader
+	storageLocation                *velerov1api.BackupStorageLocation
 	restore                        *velerov1api.Restore
 	restoreDir                     string
 	resourceIncludesExcludes       *collections.IncludesExcludes
@@ -727,7 +730,7 @@ func (ctx *restoreContext) execute() (results.Result, results.Result) {
 
 	ctx.log.Infof("Starting restore of backup %s", kube.NamespaceAndName(ctx.backup))
 
-	dir, err := archive.NewExtractor(ctx.log, ctx.fileSystem).UnzipAndExtractBackup(ctx.backupReader)
+	dir, err := archive.NewExtractor(ctx.log, ctx.fileSystem, veleroutil.GetBSLStorageFormat(ctx.storageLocation)).UnzipAndExtractBackup(ctx.backupReader)
 	if err != nil {
 		ctx.log.Infof("error unzipping and extracting: %v", err)
 		errs.AddVeleroError(err)

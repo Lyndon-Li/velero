@@ -18,7 +18,6 @@ package archive
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -26,6 +25,8 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/compression"
 	"github.com/velero-io/velero/pkg/util/filesystem"
 )
 
@@ -34,6 +35,7 @@ import (
 type Extractor struct {
 	log                logrus.FieldLogger
 	fs                 filesystem.Interface
+	storageFormat      velerov1api.StorageFormat
 	maxExtractionSize  int64
 	totalExtractedSize int64
 }
@@ -47,25 +49,31 @@ func SetMaxExtractionSize(size int64) {
 	}
 }
 
-func NewExtractor(log logrus.FieldLogger, fs filesystem.Interface) *Extractor {
+func NewExtractor(log logrus.FieldLogger, fs filesystem.Interface, storageFormat velerov1api.StorageFormat) *Extractor {
 	return &Extractor{
 		log:                log,
 		fs:                 fs,
+		storageFormat:      storageFormat,
 		maxExtractionSize:  maxExtractionSize,
 		totalExtractedSize: 0,
 	}
 }
 
-// UnzipAndExtractBackup extracts a reader on a gzipped tarball to a local temp directory
+// UnzipAndExtractBackup extracts a compressed tarball to a local temp directory.
 func (e *Extractor) UnzipAndExtractBackup(src io.Reader) (string, error) {
-	gzr, err := gzip.NewReader(src)
+	compressor, err := compression.NewFactory(e.storageFormat)
 	if err != nil {
-		e.log.Infof("error creating gzip reader: %v", err)
 		return "", err
 	}
-	defer gzr.Close()
 
-	return e.readBackup(tar.NewReader(gzr))
+	cr, err := compressor.NewReader(src)
+	if err != nil {
+		e.log.Infof("error creating backup compression reader: %v", err)
+		return "", err
+	}
+	defer cr.Close()
+
+	return e.readBackup(tar.NewReader(cr))
 }
 
 func (e *Extractor) writeFile(target string, tarRdr *tar.Reader) error {
