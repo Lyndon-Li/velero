@@ -174,10 +174,7 @@ func (c *backupOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, errors.Wrap(err, "error getting backup store")
 	}
 
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(loc))
-	if err != nil {
-		return ctrl.Result{}, errors.Wrap(err, "error selecting backup item operations compression")
-	}
+	compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(loc))
 
 	operations, err := c.itemOperationsMap.GetOperationsForBackup(backupStore, backup.Name)
 	if err != nil {
@@ -232,7 +229,7 @@ func (c *backupOperationsReconciler) updateBackupAndOperationsJSON(
 	operations *itemoperationmap.OperationsForBackup,
 	changes bool,
 	completionChanges bool,
-	compressor compression.Factory) error {
+	compressor compression.Compressor) error {
 	backupScheduleName := backup.GetLabels()[velerov1api.ScheduleNameLabel]
 
 	if len(operations.ErrsSinceUpdate) > 0 {

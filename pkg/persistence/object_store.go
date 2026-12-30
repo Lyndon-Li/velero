@@ -104,7 +104,7 @@ type objectBackupStore struct {
 	objectStore velero.ObjectStore
 	bucket      string
 	layout      *ObjectStoreLayout
-	compressor  compression.Factory
+	compressor  compression.Compressor
 	logger      logrus.FieldLogger
 }
 
@@ -219,10 +219,7 @@ func (b *objectBackupStoreGetter) Get(location *velerov1api.BackupStorageLocatio
 	}))
 
 	storageFormat := veleroutil.GetBSLStorageFormat(location)
-	compressor, err := compression.NewFactory(storageFormat)
-	if err != nil {
-		return nil, errors.Wrapf(err, "error initializing compressor")
-	}
+	compressor := compression.NewCompressor(storageFormat)
 
 	return &objectBackupStore{
 		objectStore: objectStore,
@@ -440,7 +437,7 @@ func tryGet(objectStore velero.ObjectStore, bucket, key string) (io.ReadCloser, 
 }
 
 // decode reads compressed JSON into the object pointed to by into.
-func decode(reader io.Reader, into any, compressor compression.Factory) error {
+func decode(reader io.Reader, into any, compressor compression.Compressor) error {
 	cr, err := compressor.NewReader(reader)
 	if err != nil {
 		return errors.WithStack(err)
@@ -458,7 +455,7 @@ func decode(reader io.Reader, into any, compressor compression.Factory) error {
 
 // decodeObjectList decodes an object-store JSON list and removes null entries.
 // Callers receive only non-nil objects, in their original order.
-func decodeObjectList[T any](reader io.Reader, into *[]*T, compressor compression.Factory) error {
+func decodeObjectList[T any](reader io.Reader, into *[]*T, compressor compression.Compressor) error {
 	if err := decode(reader, into, compressor); err != nil {
 		return err
 	}

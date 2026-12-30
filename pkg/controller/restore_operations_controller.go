@@ -152,10 +152,7 @@ func (r *restoreOperationsReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, errors.Wrap(err, "error getting backup store")
 	}
 
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
-	if err != nil {
-		return ctrl.Result{}, errors.Wrap(err, "error selecting restore item operations compression")
-	}
+	compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(info.location))
 
 	operations, err := r.itemOperationsMap.GetOperationsForRestore(backupStore, restore.Name)
 	if err != nil {
@@ -216,7 +213,7 @@ func (r *restoreOperationsReconciler) updateRestoreAndOperationsJSON(
 	operations *itemoperationmap.OperationsForRestore,
 	changes bool,
 	completionChanges bool,
-	compressor compression.Factory) error {
+	compressor compression.Compressor) error {
 	if len(operations.ErrsSinceUpdate) > 0 {
 		// FIXME: download/upload results
 		r.logger.WithField("restore", restore.Name).Infof("Restore has %d errors", len(operations.ErrsSinceUpdate))

@@ -156,10 +156,7 @@ func (r *restoreFinalizerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, errors.Wrap(err, "error getting backup store")
 	}
 
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
-	if err != nil {
-		return ctrl.Result{}, errors.Wrap(err, "error selecting restore metadata compression")
-	}
+	compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(info.location))
 
 	backupVolumeInfos, err := backupStore.GetBackupVolumeInfos(restore.Spec.BackupName)
 	if err != nil {
@@ -241,7 +238,7 @@ func (r *restoreFinalizerReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	return ctrl.Result{}, nil
 }
 
-func (r *restoreFinalizerReconciler) updateResults(backupStore persistence.BackupStore, restore *velerov1api.Restore, newWarnings *results.Result, newErrs *results.Result, compressor compression.Factory) error {
+func (r *restoreFinalizerReconciler) updateResults(backupStore persistence.BackupStore, restore *velerov1api.Restore, newWarnings *results.Result, newErrs *results.Result, compressor compression.Compressor) error {
 	originResults, err := backupStore.GetRestoreResults(restore.Name)
 	if err != nil {
 		return errors.Wrap(err, "error getting restore results")
@@ -311,7 +308,7 @@ type finalizerContext struct {
 	restore                  *velerov1api.Restore
 	crClient                 client.Client
 	backupStore              persistence.BackupStore
-	compressor               compression.Factory
+	compressor               compression.Compressor
 	backupVolumeInfos        []*volume.BackupVolumeInfo
 	restoreVolumeInfos       []*volume.RestoreVolumeInfo
 	restoredPVCList          map[string]struct{}

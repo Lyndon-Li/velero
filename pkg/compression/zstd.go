@@ -22,21 +22,24 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-type zstdCompression struct {
-}
+const (
+	decodeConcurrency = int(1)
+	windowSize        = int(4 << 20)
+)
 
-func newZSTDReader(src io.Reader) (io.ReadCloser, error) {
-	decoder, err := zstd.NewReader(src, zstd.WithDecoderConcurrency(1))
+func newZstdReader(src io.Reader) (io.ReadCloser, error) {
+	decoder, err := zstd.NewReader(src, zstd.WithDecoderConcurrency(decodeConcurrency))
 	if err != nil {
 		return nil, err
 	}
+
 	return decoder.IOReadCloser(), nil
 }
 
-func newZSTDWriter(dest io.Writer) (io.WriteCloser, error) {
+func newZstdWriter(dest io.Writer) (io.WriteCloser, error) {
 	return zstd.NewWriter(dest,
 		zstd.WithEncoderLevel(zstd.SpeedDefault),
-		zstd.WithWindowSize(4<<20),
-		zstd.WithEncoderConcurrency(1),
+		zstd.WithWindowSize(windowSize),
+		zstd.WithEncoderConcurrency(decodeConcurrency),
 	)
 }

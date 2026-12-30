@@ -283,11 +283,7 @@ func (kb *kubernetesBackupper) BackupWithResolvers(
 	itemBlockActionResolver framework.ItemBlockActionResolver,
 	volumeSnapshotterGetter VolumeSnapshotterGetter,
 ) error {
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backupRequest.StorageLocation))
-	if err != nil {
-		log.WithError(err).Errorf("Failed to get compressor")
-		return err
-	}
+	compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(backupRequest.StorageLocation))
 
 	cw, err := compressor.NewWriter(backupFile)
 	if err != nil {
@@ -1118,11 +1114,7 @@ func (kb *kubernetesBackupper) FinalizeBackup(
 	asyncBIAOperations []*itemoperation.BackupOperation,
 	backupStore persistence.BackupStore,
 ) error {
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backupRequest.StorageLocation))
-	if err != nil {
-		log.WithError(err).Errorf("Failed to get compressor")
-		return err
-	}
+	compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(backupRequest.StorageLocation))
 
 	cw, err := compressor.NewWriter(outBackupFile)
 	if err != nil {
@@ -1399,7 +1391,7 @@ func putVolumeInfos(
 	backupName string,
 	volumeInfos []*volume.BackupVolumeInfo,
 	backupStore persistence.BackupStore,
-	compressor compression.Factory,
+	compressor compression.Compressor,
 ) error {
 	backupVolumeInfoBuf := new(bytes.Buffer)
 	compressed, err := compressor.NewWriter(backupVolumeInfoBuf)

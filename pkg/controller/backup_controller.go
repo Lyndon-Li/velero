@@ -887,10 +887,7 @@ func (b *backupReconciler) validateAndGetSnapshotLocations(ctx context.Context, 
 func (b *backupReconciler) runBackup(backup *pkgbackup.Request) error {
 	b.logger.WithField(constant.ControllerBackup, kubeutil.NamespaceAndName(backup)).Info("Setting up backup log")
 
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(backup.StorageLocation))
-	if err != nil {
-		return errors.Wrap(err, "error selecting backup compression")
-	}
+	compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(backup.StorageLocation))
 
 	// Log the backup to both a backup log file and to stdout. This will help see what happened if the upload of the
 	// backup log failed for whatever reason.
@@ -1087,7 +1084,7 @@ func persistBackup(backup *pkgbackup.Request,
 	results map[string]results.Result,
 	crClient kbclient.Client,
 	logger logrus.FieldLogger,
-	compressor compression.Factory,
+	compressor compression.Compressor,
 ) []error {
 	persistErrs := []error{}
 	backupJSON := new(bytes.Buffer)

@@ -216,10 +216,7 @@ func download(
 		return errors.Errorf("request failed: %v", string(body))
 	}
 
-	compressor, err := compression.NewFactory(storageFormat)
-	if err != nil {
-		return errors.Wrap(err, "error creating compressor")
-	}
+	compressor := compression.NewCompressor(storageFormat)
 
 	var r io.Reader = resp.Body
 	var cr io.ReadCloser

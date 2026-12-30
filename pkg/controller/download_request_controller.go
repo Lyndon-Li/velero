@@ -213,10 +213,7 @@ func (r *downloadRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			return ctrl.Result{}, nil
 		}
 
-		compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(location))
-		if err != nil {
-			return ctrl.Result{}, errors.Wrap(err, "error selecting download compression")
-		}
+		compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(location))
 
 		// If this is a request for backup item operations, force upload of in-memory operations that
 		// are not yet uploaded (if there are any)

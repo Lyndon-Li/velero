@@ -61,10 +61,7 @@ func NewExtractor(log logrus.FieldLogger, fs filesystem.Interface, storageFormat
 
 // UnzipAndExtractBackup extracts a compressed tarball to a local temp directory.
 func (e *Extractor) UnzipAndExtractBackup(src io.Reader) (string, error) {
-	compressor, err := compression.NewFactory(e.storageFormat)
-	if err != nil {
-		return "", err
-	}
+	compressor := compression.NewCompressor(e.storageFormat)
 
 	cr, err := compressor.NewReader(src)
 	if err != nil {

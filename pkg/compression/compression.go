@@ -17,37 +17,33 @@ limitations under the License.
 package compression
 
 import (
-	"fmt"
 	"io"
 
 	velerov1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 )
 
-type Factory interface {
+type Compressor interface {
 	NewReader(src io.Reader) (io.ReadCloser, error)
 	NewWriter(dest io.Writer) (io.WriteCloser, error)
 }
 
-type factory struct {
+type compressor struct {
 	newReader func(io.Reader) (io.ReadCloser, error)
 	newWriter func(io.Writer) (io.WriteCloser, error)
 }
 
-func NewFactory(storageFormat velerov1api.StorageFormat) (Factory, error) {
-	switch storageFormat {
-	case velerov1api.BackupStorageFormat10:
-		return &factory{newReader: newGzipReader, newWriter: newGzipWriter}, nil
-	case velerov1api.BackupStorageFormat20:
-		return &factory{newReader: newZSTDReader, newWriter: newZSTDWriter}, nil
-	default:
-		return nil, fmt.Errorf("unsupported backup storage format %q", storageFormat)
+func NewCompressor(storageFormat velerov1api.StorageFormat) Compressor {
+	if storageFormat == velerov1api.BackupStorageFormat10 {
+		return &compressor{newReader: newGzipReader, newWriter: newGzipWriter}
 	}
+
+	return &compressor{newReader: newZstdReader, newWriter: newZstdWriter}
 }
 
-func (f *factory) NewReader(src io.Reader) (io.ReadCloser, error) {
-	return f.newReader(src)
+func (c *compressor) NewReader(src io.Reader) (io.ReadCloser, error) {
+	return c.newReader(src)
 }
 
-func (f *factory) NewWriter(dest io.Writer) (io.WriteCloser, error) {
-	return f.newWriter(dest)
+func (c *compressor) NewWriter(dest io.Writer) (io.WriteCloser, error) {
+	return c.newWriter(dest)
 }

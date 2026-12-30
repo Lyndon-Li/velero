@@ -590,10 +590,7 @@ func fetchBackupInfoInternal(ctx context.Context, kbClient client.Client, namesp
 // means that the restore failed. This function updates the restore API object with warning and error
 // counts, but *does not* update its phase or patch it via the API.
 func (r *restoreReconciler) runValidatedRestore(ctx context.Context, restore *api.Restore, info backupInfo, resourceModifiers *resourcemodifiers.ResourceModifiers, restoreResPolicies *resourcepolicies.Policies) error {
-	compressor, err := compression.NewFactory(veleroutil.GetBSLStorageFormat(info.location))
-	if err != nil {
-		return errors.Wrap(err, "error selecting restore compression")
-	}
+	compressor := compression.NewCompressor(veleroutil.GetBSLStorageFormat(info.location))
 
 	// instantiate the per-restore logger that will output both to a temp file
 	// (for upload to object storage) and to stdout.
@@ -855,7 +852,7 @@ func (r *restoreReconciler) deleteExternalResources(ctx context.Context, restore
 	return nil
 }
 
-func putResults(restore *api.Restore, results map[string]results.Result, backupStore persistence.BackupStore, compressor compression.Factory) error {
+func putResults(restore *api.Restore, results map[string]results.Result, backupStore persistence.BackupStore, compressor compression.Compressor) error {
 	buf := new(bytes.Buffer)
 	cw, err := compressor.NewWriter(buf)
 	if err != nil {
@@ -878,7 +875,7 @@ func putResults(restore *api.Restore, results map[string]results.Result, backupS
 	return nil
 }
 
-func putRestoredResourceList(restore *api.Restore, list map[string][]string, backupStore persistence.BackupStore, compressor compression.Factory) error {
+func putRestoredResourceList(restore *api.Restore, list map[string][]string, backupStore persistence.BackupStore, compressor compression.Compressor) error {
 	buf := new(bytes.Buffer)
 	cw, err := compressor.NewWriter(buf)
 	if err != nil {
@@ -901,7 +898,7 @@ func putRestoredResourceList(restore *api.Restore, list map[string][]string, bac
 	return nil
 }
 
-func putOperationsForRestore(restore *api.Restore, operations []*itemoperation.RestoreOperation, backupStore persistence.BackupStore, compressor compression.Factory) error {
+func putOperationsForRestore(restore *api.Restore, operations []*itemoperation.RestoreOperation, backupStore persistence.BackupStore, compressor compression.Compressor) error {
 	buf := new(bytes.Buffer)
 	cw, err := compressor.NewWriter(buf)
 	if err != nil {
@@ -924,7 +921,7 @@ func putOperationsForRestore(restore *api.Restore, operations []*itemoperation.R
 	return nil
 }
 
-func putRestoreVolumeInfoList(restore *api.Restore, volInfoList []*volume.RestoreVolumeInfo, store persistence.BackupStore, compressor compression.Factory) error {
+func putRestoreVolumeInfoList(restore *api.Restore, volInfoList []*volume.RestoreVolumeInfo, store persistence.BackupStore, compressor compression.Compressor) error {
 	buf := new(bytes.Buffer)
 	cw, err := compressor.NewWriter(buf)
 	if err != nil {

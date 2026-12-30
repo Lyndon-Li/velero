@@ -46,7 +46,7 @@ type tempFileLogger struct {
 }
 
 // NewTempFileLogger creates a DualModeLogger instance that writes logs to both Stdout and a file in the temp folder.
-func NewTempFileLogger(logLevel logrus.Level, logFormat Format, hook *LogHook, fields logrus.Fields, compressor compression.Factory) (DualModeLogger, error) {
+func NewTempFileLogger(logLevel logrus.Level, logFormat Format, hook *LogHook, fields logrus.Fields, compressor compression.Compressor) (DualModeLogger, error) {
 	file, err := os.CreateTemp("", "")
 	if err != nil {
 		return nil, errors.Wrap(err, "error creating temp file")

@@ -82,7 +82,7 @@ func (m *RestoreItemOperationsMap) UploadProgressAndPutOperationsForRestore(
 	backupStore persistence.BackupStore,
 	operations *OperationsForRestore,
 	restoreName string,
-	compressor compression.Factory) error {
+	compressor compression.Compressor) error {
 	m.opsLock.Lock()
 	defer m.opsLock.Unlock()
 
@@ -98,7 +98,7 @@ func (m *RestoreItemOperationsMap) UploadProgressAndPutOperationsForRestore(
 
 // UpdateForRestore will upload the item operations for this restore to
 // the object store, if it has changes not yet uploaded
-func (m *RestoreItemOperationsMap) UpdateForRestore(backupStore persistence.BackupStore, restoreName string, compressor compression.Factory) error {
+func (m *RestoreItemOperationsMap) UpdateForRestore(backupStore persistence.BackupStore, restoreName string, compressor compression.Compressor) error {
 	// lock operations map
 	m.opsLock.Lock()
 	defer m.opsLock.Unlock()
@@ -150,7 +150,7 @@ func (m *OperationsForRestore) DeepCopyInto(out *OperationsForRestore) {
 	}
 }
 
-func (m *OperationsForRestore) uploadProgress(backupStore persistence.BackupStore, restoreName string, compressor compression.Factory) error {
+func (m *OperationsForRestore) uploadProgress(backupStore persistence.BackupStore, restoreName string, compressor compression.Compressor) error {
 	if len(m.Operations) > 0 {
 		var restoreItemOperations *bytes.Buffer
 		restoreItemOperations, errs := encode.ToJSONZip(m.Operations, "restore item operations list", compressor)
