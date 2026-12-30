@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"strconv"
 
 	"github.com/cockroachdb/errors"
 	"github.com/google/uuid"
@@ -29,14 +30,16 @@ import (
 type StorageDescriptor struct {
 	FormatVersion  string               `json:"formatVersion"`
 	BSLID          string               `json:"bslID"`
+	ActiveID       string               `json:"activeID"`
 	Encryption     []EncryptionEnvelope `json:"encryption"`
-	KeyFingerprint string               `json:"keyFingerprint"`
 	HeaderChecksum string               `json:"headerChecksum"`
 }
 
 type EncryptionEnvelope struct {
-	WrappedKey string `json:"wrappedKey"`
-	Salt       string `json:"salt"`
+	ID             string `json:"id"`
+	WrappedKey     string `json:"wrappedKey"`
+	KeyFingerprint string `json:"keyFingerprint"`
+	Salt           string `json:"salt"`
 }
 
 func CreateRSD(storageFormat string, passphrase string) (*StorageDescriptor, error) {
@@ -50,13 +53,17 @@ func CreateRSD(storageFormat string, passphrase string) (*StorageDescriptor, err
 		return nil, errors.Wrap(err, "error creating bmk envelope")
 	}
 
+	keyID := strconv.FormatUint(uint64(1), 10)
+
 	encryption := EncryptionEnvelope{
-		Salt:       envelope.Salt,
-		WrappedKey: envelope.WrappedKey,
+		ID:             keyID,
+		Salt:           envelope.Salt,
+		WrappedKey:     envelope.WrappedKey,
+		KeyFingerprint: envelope.KeyFingerprint,
 	}
 
+	rsd.ActiveID = keyID
 	rsd.Encryption = []EncryptionEnvelope{encryption}
-	rsd.KeyFingerprint = envelope.KeyFingerprint
 	rsd.HeaderChecksum = headerChecksum(rsd)
 
 	return rsd, nil
@@ -89,13 +96,24 @@ func headerChecksum(rsd *StorageDescriptor) string {
 	for _, field := range []string{
 		rsd.FormatVersion,
 		rsd.BSLID,
-		rsd.KeyFingerprint,
-		rsd.Encryption[0].WrappedKey,
-		rsd.Encryption[0].Salt,
+		rsd.ActiveID,
 	} {
 		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
 		digest.Write(length[:])
 		digest.Write([]byte(field))
+	}
+
+	for _, e := range rsd.Encryption {
+		for _, field := range []string{
+			e.ID,
+			e.KeyFingerprint,
+			e.Salt,
+			e.WrappedKey,
+		} {
+			binary.BigEndian.PutUint64(length[:], uint64(len(field)))
+			digest.Write(length[:])
+			digest.Write([]byte(field))
+		}
 	}
 
 	return fmt.Sprintf("sha256:%x", digest.Sum(nil))
@@ -115,6 +133,10 @@ func verifyRSDSpec(rsd *StorageDescriptor, expectedFormat string) error {
 		return errors.New("RSD header checksum mismatch")
 	}
 
+	if getActiveEnvelope(rsd) == nil {
+		return fmt.Errorf("no matching active envelope, ID %s", rsd.ActiveID)
+	}
+
 	return nil
 }
 
@@ -123,13 +145,7 @@ func VerifyRSD(rsd *StorageDescriptor, passphrase string, expectedFormat string)
 		return err
 	}
 
-	envelope := encryption.EncryptionEnvelope{
-		KeyFingerprint: rsd.KeyFingerprint,
-		WrappedKey:     rsd.Encryption[0].WrappedKey,
-		Salt:           rsd.Encryption[0].Salt,
-	}
-
-	return encryption.VerifyBMKEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))
+	return encryption.VerifyBMKEnvelope(*getActiveEnvelope(rsd), passphrase, encryption.CreateBMKAAD(rsd.BSLID))
 }
 
 func extractBMKFromRSD(rsd *StorageDescriptor, passphrase string, expectedFormat string) ([]byte, error) {
@@ -137,11 +153,22 @@ func extractBMKFromRSD(rsd *StorageDescriptor, passphrase string, expectedFormat
 		return nil, err
 	}
 
-	envelope := encryption.EncryptionEnvelope{
-		KeyFingerprint: rsd.KeyFingerprint,
-		WrappedKey:     rsd.Encryption[0].WrappedKey,
-		Salt:           rsd.Encryption[0].Salt,
+	return encryption.ExtractBMKFromEnvelope(*getActiveEnvelope(rsd), passphrase, encryption.CreateBMKAAD(rsd.BSLID))
+}
+
+func getActiveEnvelope(rsd *StorageDescriptor) *encryption.EncryptionEnvelope {
+	var envelope *encryption.EncryptionEnvelope
+	for _, e := range rsd.Encryption {
+		if rsd.ActiveID == e.ID {
+			envelope = &encryption.EncryptionEnvelope{
+				KeyFingerprint: e.KeyFingerprint,
+				WrappedKey:     e.WrappedKey,
+				Salt:           e.Salt,
+			}
+
+			break
+		}
 	}
 
-	return encryption.ExtractBMKFromEnvelope(envelope, passphrase, encryption.CreateBMKAAD(rsd.BSLID))
+	return envelope
 }
