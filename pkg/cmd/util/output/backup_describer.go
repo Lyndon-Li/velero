@@ -45,6 +45,7 @@ import (
 	"github.com/velero-io/velero/internal/volume"
 	"github.com/velero-io/velero/pkg/util/collections"
 	"github.com/velero-io/velero/pkg/util/results"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 // DescribeBackup describes a backup in human-readable format.
@@ -124,15 +125,16 @@ func DescribeBackup(
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "WARNING: Error getting SSE-C key from BSL: %v\n", err)
 		}
+		storageFormat := veleroutil.GetBSLStorageFormat(bsl)
 
 		d.Println()
-		DescribeBackupResults(ctx, kbClient, d, backup, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey)
+		DescribeBackupResults(ctx, kbClient, d, backup, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat)
 
 		d.Println()
 		DescribeBackupSpec(d, backup.Spec)
 
 		d.Println()
-		DescribeBackupStatus(ctx, kbClient, d, backup, details, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, podVolumeBackups)
+		DescribeBackupStatus(ctx, kbClient, d, backup, details, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat, podVolumeBackups)
 
 		if len(deleteRequests) > 0 {
 			d.Println()
@@ -301,6 +303,7 @@ func DescribeBackupStatus(ctx context.Context,
 	caCertPath string,
 	bslCACert string,
 	encryptionKey string,
+	storageFormat velerov1api.StorageFormat,
 	podVolumeBackups []velerov1api.PodVolumeBackup) {
 	status := backup.Status
 
@@ -339,14 +342,14 @@ func DescribeBackupStatus(ctx context.Context,
 		d.Println()
 	}
 
-	describeBackupItemOperations(ctx, kbClient, d, backup, details, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+	describeBackupItemOperations(ctx, kbClient, d, backup, details, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 
 	if details {
-		describeBackupResourceList(ctx, kbClient, d, backup, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+		describeBackupResourceList(ctx, kbClient, d, backup, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 		d.Println()
 	}
 
-	describeBackupVolumes(ctx, kbClient, d, backup, details, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, podVolumeBackups)
+	describeBackupVolumes(ctx, kbClient, d, backup, details, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat, podVolumeBackups)
 
 	if status.HookStatus != nil {
 		d.Println()
@@ -355,7 +358,7 @@ func DescribeBackupStatus(ctx context.Context,
 	}
 }
 
-func describeBackupItemOperations(ctx context.Context, kbClient kbclient.Client, d *Describer, backup *velerov1api.Backup, details bool, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string) {
+func describeBackupItemOperations(ctx context.Context, kbClient kbclient.Client, d *Describer, backup *velerov1api.Backup, details bool, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) {
 	status := backup.Status
 	if status.BackupItemOperationsAttempted > 0 {
 		if !details {
@@ -364,7 +367,7 @@ func describeBackupItemOperations(ctx context.Context, kbClient kbclient.Client,
 		}
 
 		buf := new(bytes.Buffer)
-		if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupItemOperations, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey); err != nil {
+		if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupItemOperations, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat); err != nil {
 			d.Printf("Backup Item Operations:\t<error getting operation info: %v>\n", err)
 			return
 		}
@@ -382,9 +385,9 @@ func describeBackupItemOperations(ctx context.Context, kbClient kbclient.Client,
 	}
 }
 
-func describeBackupResourceList(ctx context.Context, kbClient kbclient.Client, d *Describer, backup *velerov1api.Backup, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string) {
+func describeBackupResourceList(ctx context.Context, kbClient kbclient.Client, d *Describer, backup *velerov1api.Backup, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) {
 	buf := new(bytes.Buffer)
-	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupResourceList, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey); err != nil {
+	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupResourceList, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat); err != nil {
 		if err == downloadrequest.ErrNotFound {
 			// the backup resource list could be missing if (other reasons may exist as well):
 			//	- the backup was taken prior to v1.1; or
@@ -428,6 +431,7 @@ func describeBackupVolumes(
 	caCertPath string,
 	bslCACert string,
 	encryptionKey string,
+	storageFormat velerov1api.StorageFormat,
 	podVolumeBackupCRs []velerov1api.PodVolumeBackup,
 ) {
 	d.Println("Backup Volumes:")
@@ -437,15 +441,15 @@ func describeBackupVolumes(
 	legacyInfoSource := false
 
 	buf := new(bytes.Buffer)
-	err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupVolumeInfos, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+	err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupVolumeInfos, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 	if err == downloadrequest.ErrNotFound {
-		nativeSnapshots, err = retrieveNativeSnapshotLegacy(ctx, kbClient, backup, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+		nativeSnapshots, err = retrieveNativeSnapshotLegacy(ctx, kbClient, backup, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 		if err != nil {
 			d.Printf("\t<error concluding native snapshot info: %v>\n", err)
 			return
 		}
 
-		csiSnapshots, err = retrieveCSISnapshotLegacy(ctx, kbClient, backup, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+		csiSnapshots, err = retrieveCSISnapshotLegacy(ctx, kbClient, backup, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 		if err != nil {
 			d.Printf("\t<error concluding CSI snapshot info: %v>\n", err)
 			return
@@ -489,6 +493,7 @@ func retrieveNativeSnapshotLegacy(
 	caCertPath string,
 	bslCACert string,
 	encryptionKey string,
+	storageFormat velerov1api.StorageFormat,
 ) ([]*volume.BackupVolumeInfo, error) {
 	status := backup.Status
 	nativeSnapshots := []*volume.BackupVolumeInfo{}
@@ -498,7 +503,7 @@ func retrieveNativeSnapshotLegacy(
 	}
 
 	buf := new(bytes.Buffer)
-	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupVolumeSnapshots, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey); err != nil {
+	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupVolumeSnapshots, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat); err != nil {
 		return nativeSnapshots, errors.Wrapf(err, "error to download native snapshot info")
 	}
 
@@ -527,7 +532,7 @@ func retrieveNativeSnapshotLegacy(
 	return nativeSnapshots, nil
 }
 
-func retrieveCSISnapshotLegacy(ctx context.Context, kbClient kbclient.Client, backup *velerov1api.Backup, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string) ([]*volume.BackupVolumeInfo, error) {
+func retrieveCSISnapshotLegacy(ctx context.Context, kbClient kbclient.Client, backup *velerov1api.Backup, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) ([]*volume.BackupVolumeInfo, error) {
 	status := backup.Status
 	csiSnapshots := []*volume.BackupVolumeInfo{}
 
@@ -536,7 +541,7 @@ func retrieveCSISnapshotLegacy(ctx context.Context, kbClient kbclient.Client, ba
 	}
 
 	vsBuf := new(bytes.Buffer)
-	err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindCSIBackupVolumeSnapshots, vsBuf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+	err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindCSIBackupVolumeSnapshots, vsBuf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 	if err != nil {
 		return csiSnapshots, errors.Wrapf(err, "error to download vs list")
 	}
@@ -547,7 +552,7 @@ func retrieveCSISnapshotLegacy(ctx context.Context, kbClient kbclient.Client, ba
 	}
 
 	vscBuf := new(bytes.Buffer)
-	err = downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindCSIBackupVolumeSnapshotContents, vscBuf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+	err = downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindCSIBackupVolumeSnapshotContents, vscBuf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 	if err != nil {
 		return csiSnapshots, errors.Wrapf(err, "error to download vsc list")
 	}
@@ -921,7 +926,7 @@ func (v *volumesByPod) Sorted() []*podVolumeGroup {
 }
 
 // DescribeBackupResults describes errors and warnings in human-readable format.
-func DescribeBackupResults(ctx context.Context, kbClient kbclient.Client, d *Describer, backup *velerov1api.Backup, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string) {
+func DescribeBackupResults(ctx context.Context, kbClient kbclient.Client, d *Describer, backup *velerov1api.Backup, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) {
 	if backup.Status.Warnings == 0 && backup.Status.Errors == 0 {
 		return
 	}
@@ -931,7 +936,7 @@ func DescribeBackupResults(ctx context.Context, kbClient kbclient.Client, d *Des
 
 	// If err 'ErrNotFound' occurs, it means the backup bundle in the bucket has already been there before the backup-result file is introduced.
 	// We only display the count of errors and warnings in this case.
-	err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupResults, &buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey)
+	err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, backup.Namespace, backup.Name, velerov1api.DownloadTargetKindBackupResults, &buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat)
 	if err == downloadrequest.ErrNotFound {
 		d.Printf("Errors:\t%d\n", backup.Status.Errors)
 		d.Printf("Warnings:\t%d\n", backup.Status.Warnings)

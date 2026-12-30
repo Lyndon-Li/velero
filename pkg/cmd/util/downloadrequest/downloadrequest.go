@@ -17,7 +17,6 @@ limitations under the License.
 package downloadrequest
 
 import (
-	"compress/gzip"
 	"context"
 	"crypto/md5" //nolint:gosec // G501: Hash is required by S3 SSE-C
 	"crypto/tls"
@@ -36,6 +35,7 @@ import (
 
 	veleroV1api "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"github.com/velero-io/velero/pkg/builder"
+	"github.com/velero-io/velero/pkg/compression"
 )
 
 // ErrNotFound is exported for external packages to check for when a file is
@@ -60,6 +60,7 @@ func StreamWithBSLCACert(
 	caCertFile string,
 	bslCACert string,
 	encryptionKey string,
+	storageFormat veleroV1api.StorageFormat,
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -69,7 +70,7 @@ func StreamWithBSLCACert(
 		return err
 	}
 
-	if err := download(ctx, downloadURL, kind, w, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey); err != nil {
+	if err := download(ctx, downloadURL, kind, w, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat); err != nil {
 		return err
 	}
 
@@ -131,6 +132,7 @@ func download(
 	caCertFile string,
 	caCertByteString string,
 	encryptionKey string,
+	storageFormat veleroV1api.StorageFormat,
 ) error {
 	var caPool *x509.CertPool
 	var err error
@@ -214,18 +216,23 @@ func download(
 		return errors.Errorf("request failed: %v", string(body))
 	}
 
+	compressor, err := compression.NewFactory(storageFormat)
+	if err != nil {
+		return errors.Wrap(err, "error creating compressor")
+	}
+
 	var r io.Reader = resp.Body
-	var gzipReader *gzip.Reader
+	var cr io.ReadCloser
 	if kind != veleroV1api.DownloadTargetKindBackupContents {
 		// need to decompress logs
 		var err error
-		gzipReader, err = gzip.NewReader(resp.Body)
+		cr, err = compressor.NewReader(resp.Body)
 		if err != nil {
 			return err
 		}
-		defer gzipReader.Close()
+		defer cr.Close()
 
-		r = io.LimitReader(gzipReader, unzipLimit)
+		r = io.LimitReader(cr, unzipLimit)
 	}
 
 	_, err = io.Copy(w, r)
@@ -233,9 +240,9 @@ func download(
 		return err
 	}
 
-	if gzipReader != nil {
+	if cr != nil {
 		var buf [1]byte
-		n, err := gzipReader.Read(buf[:])
+		n, err := cr.Read(buf[:])
 		if n > 0 || err == nil {
 			return errors.Errorf("decompressed data exceeds the limit")
 		}

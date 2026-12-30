@@ -37,6 +37,7 @@ import (
 	"github.com/velero-io/velero/pkg/itemoperation"
 	"github.com/velero-io/velero/pkg/util/boolptr"
 	"github.com/velero-io/velero/pkg/util/results"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 // DescribeRestoreInSF describes a restore in structured format.
@@ -83,16 +84,17 @@ func DescribeRestoreInSF(
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "WARNING: Error getting SSE-C key from BSL: %v\n", err)
 		}
+		storageFormat := veleroutil.GetBSLStorageFormat(bsl)
 
-		describeRestoreResultsInSF(ctx, kbClient, d, restore, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey)
+		describeRestoreResultsInSF(ctx, kbClient, d, restore, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat)
 
 		describeRestoreSpecInSF(d, restore.Spec)
 
 		describePodVolumeRestoresInSF(d, podVolumeRestores, details)
 
-		describeRestoreCSISnapshotsInSF(ctx, kbClient, d, restore, details, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey)
+		describeRestoreCSISnapshotsInSF(ctx, kbClient, d, restore, details, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat)
 
-		describeRestoreItemOperationsInSF(ctx, kbClient, d, restore, details, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey)
+		describeRestoreItemOperationsInSF(ctx, kbClient, d, restore, details, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat)
 
 		if restore.Status.HookStatus != nil {
 			hookStatus := map[string]any{
@@ -103,7 +105,7 @@ func DescribeRestoreInSF(
 		}
 
 		if details {
-			describeRestoreResourceListInSF(ctx, kbClient, d, restore, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey)
+			describeRestoreResourceListInSF(ctx, kbClient, d, restore, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat)
 		}
 	}, outputFormat)
 }
@@ -303,10 +305,10 @@ func describePodVolumeRestoresInSF(d *StructuredDescriber, restores []velerov1ap
 	d.Describe("podVolumeRestores", podVolumeInfo)
 }
 
-func describeRestoreCSISnapshotsInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, details bool, insecureSkipTLSVerify bool, caCertFile string, bslCACert string, encryptionKey string) {
+func describeRestoreCSISnapshotsInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, details bool, insecureSkipTLSVerify bool, caCertFile string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) {
 	buf := new(bytes.Buffer)
 	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, restore.Namespace, restore.Name, velerov1api.DownloadTargetKindRestoreVolumeInfo,
-		buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey); err != nil {
+		buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertFile, bslCACert, encryptionKey, storageFormat); err != nil {
 		if !errors.Is(err, downloadrequest.ErrNotFound) {
 			d.Describe("csiSnapshotRestores", fmt.Sprintf("<error getting restore volume info: %v>", err))
 		}
@@ -409,7 +411,7 @@ func describeCSISnapshotsRestoresInSF(d *StructuredDescriber, restoreVolInfo []v
 	d.Describe("csiSnapshotRestores", csiRestores)
 }
 
-func describeRestoreResultsInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string) {
+func describeRestoreResultsInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) {
 	if restore.Status.Warnings == 0 && restore.Status.Errors == 0 {
 		return
 	}
@@ -425,7 +427,7 @@ func describeRestoreResultsInSF(ctx context.Context, kbClient kbclient.Client, d
 		}
 	}()
 
-	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, restore.Namespace, restore.Name, velerov1api.DownloadTargetKindRestoreResults, &buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey); err != nil {
+	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, restore.Namespace, restore.Name, velerov1api.DownloadTargetKindRestoreResults, &buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat); err != nil {
 		if restore.Status.Warnings > 0 {
 			warnings["errorGettingWarnings"] = fmt.Sprintf("<error getting warnings: %v>", err)
 		}
@@ -458,7 +460,7 @@ func describeRestoreResultsFromReader(warnings, errs map[string]any, r io.Reader
 	}
 }
 
-func describeRestoreItemOperationsInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, details bool, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string) {
+func describeRestoreItemOperationsInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, details bool, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) {
 	status := restore.Status
 	if status.RestoreItemOperationsAttempted == 0 {
 		return
@@ -476,7 +478,7 @@ func describeRestoreItemOperationsInSF(ctx context.Context, kbClient kbclient.Cl
 	}
 
 	buf := new(bytes.Buffer)
-	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, restore.Namespace, restore.Name, velerov1api.DownloadTargetKindRestoreItemOperations, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey); err != nil {
+	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, restore.Namespace, restore.Name, velerov1api.DownloadTargetKindRestoreItemOperations, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat); err != nil {
 		opsInfo["errorGettingOperations"] = fmt.Sprintf("<error getting operation info: %v>", err)
 		d.Describe("restoreItemOperations", opsInfo)
 		return
@@ -533,9 +535,9 @@ func describeRestoreItemOperationInSF(op *itemoperation.RestoreOperation) map[st
 	return opEntry
 }
 
-func describeRestoreResourceListInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string) {
+func describeRestoreResourceListInSF(ctx context.Context, kbClient kbclient.Client, d *StructuredDescriber, restore *velerov1api.Restore, insecureSkipTLSVerify bool, caCertPath string, bslCACert string, encryptionKey string, storageFormat velerov1api.StorageFormat) {
 	buf := new(bytes.Buffer)
-	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, restore.Namespace, restore.Name, velerov1api.DownloadTargetKindRestoreResourceList, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey); err != nil {
+	if err := downloadrequest.StreamWithBSLCACert(ctx, kbClient, restore.Namespace, restore.Name, velerov1api.DownloadTargetKindRestoreResourceList, buf, downloadRequestTimeout, insecureSkipTLSVerify, caCertPath, bslCACert, encryptionKey, storageFormat); err != nil {
 		if errors.Is(err, downloadrequest.ErrNotFound) {
 			d.Describe("resourceList", "<restore resource list not found>")
 		} else {

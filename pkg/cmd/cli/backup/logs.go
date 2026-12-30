@@ -33,6 +33,7 @@ import (
 	"github.com/velero-io/velero/pkg/cmd/cli"
 	"github.com/velero-io/velero/pkg/cmd/util/cacert"
 	"github.com/velero-io/velero/pkg/cmd/util/downloadrequest"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 type LogsOptions struct {
@@ -94,7 +95,7 @@ func (l *LogsOptions) Run(c *cobra.Command, f client.Factory) error {
 		fmt.Fprintf(os.Stderr, "WARNING: Error getting SSE-C key from BSL: %v\n", err)
 	}
 
-	err = downloadrequest.StreamWithBSLCACert(context.Background(), l.Client, f.Namespace(), l.BackupName, velerov1api.DownloadTargetKindBackupLog, os.Stdout, l.Timeout, l.InsecureSkipTLSVerify, l.CaCertFile, bslCACert, encryptionKey)
+	err = downloadrequest.StreamWithBSLCACert(context.Background(), l.Client, f.Namespace(), l.BackupName, velerov1api.DownloadTargetKindBackupLog, os.Stdout, l.Timeout, l.InsecureSkipTLSVerify, l.CaCertFile, bslCACert, encryptionKey, veleroutil.GetBSLStorageFormat(bsl))
 	return err
 }
 

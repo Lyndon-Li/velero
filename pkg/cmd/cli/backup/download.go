@@ -34,6 +34,7 @@ import (
 	"github.com/velero-io/velero/pkg/cmd/cli"
 	"github.com/velero-io/velero/pkg/cmd/util/cacert"
 	"github.com/velero-io/velero/pkg/cmd/util/downloadrequest"
+	veleroutil "github.com/velero-io/velero/pkg/util/velero"
 )
 
 func NewDownloadCommand(f client.Factory) *cobra.Command {
@@ -147,7 +148,7 @@ func (o *DownloadOptions) Run(c *cobra.Command, f client.Factory) error {
 	}
 	defer backupDest.Close()
 
-	err = downloadrequest.StreamWithBSLCACert(context.Background(), kbClient, f.Namespace(), o.Name, velerov1api.DownloadTargetKindBackupContents, backupDest, o.Timeout, o.InsecureSkipTLSVerify, o.caCertFile, bslCACert, encryptionKey)
+	err = downloadrequest.StreamWithBSLCACert(context.Background(), kbClient, f.Namespace(), o.Name, velerov1api.DownloadTargetKindBackupContents, backupDest, o.Timeout, o.InsecureSkipTLSVerify, o.caCertFile, bslCACert, encryptionKey, veleroutil.GetBSLStorageFormat(bsl))
 	if err != nil {
 		os.Remove(o.Output)
 		cmd.CheckError(err)
