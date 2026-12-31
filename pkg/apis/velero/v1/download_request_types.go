@@ -43,6 +43,7 @@ const (
 	DownloadTargetKindCSIBackupVolumeSnapshotContents DownloadTargetKind = "CSIBackupVolumeSnapshotContents"
 	DownloadTargetKindBackupVolumeInfos               DownloadTargetKind = "BackupVolumeInfos"
 	DownloadTargetKindRestoreVolumeInfo               DownloadTargetKind = "RestoreVolumeInfo"
+	DownloadTargetKindRootStorageDescriptor           DownloadTargetKind = "RootStorageDescriptor"
 )
 
 // DownloadTarget is the specification for what kind of file to download, and the name of the

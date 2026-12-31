@@ -844,6 +844,8 @@ func (s *backupStore) GetDownloadURL(target velerov1api.DownloadTarget) (string,
 		return s.objectStore.CreateSignedURL(s.bucket, s.layout.getBackupVolumeInfoKey(target.Name), DownloadURLTTL)
 	case velerov1api.DownloadTargetKindRestoreVolumeInfo:
 		return s.objectStore.CreateSignedURL(s.bucket, s.layout.getRestoreVolumeInfoKey(target.Name), DownloadURLTTL)
+	case velerov1api.DownloadTargetKindRootStorageDescriptor:
+		return s.objectStore.CreateSignedURL(s.bucket, s.layout.getRootDescriptorKey(), DownloadURLTTL)
 	default:
 		return "", errors.Errorf("unsupported download target kind %q", target.Kind)
 	}
